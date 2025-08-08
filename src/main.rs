@@ -18,7 +18,6 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
     })
 }
 
-// Usage: your_program.sh decode "<encoded_value>"
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     let command = &args[1];
