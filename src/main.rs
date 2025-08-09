@@ -1,21 +1,26 @@
-use std::env;
+use std::{collections::BTreeMap, env};
 
 use anyhow::Result;
 
 pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<String> {
     Ok(match encoded_value {
-        serde_bencode::value::Value::Int(v) => format!("{}", v),
-        serde_bencode::value::Value::Bytes(v) => format!("\"{}\"", String::from_utf8(v)?),
-        serde_bencode::value::Value::List(v) => {
-            let vals = v
+        serde_bencode::value::Value::Int(val) => format!("{}", val),
+        serde_bencode::value::Value::Bytes(bytes) => format!("\"{}\"", String::from_utf8(bytes)?),
+        serde_bencode::value::Value::List(list) => {
+            let vals = list
                 .into_iter()
                 .map(decode_to_string)
                 .collect::<Result<Vec<String>>>()?
                 .join(",");
             format!("[{vals}]")
         }
-        serde_bencode::value::Value::Dict(v) => {
-            let key_vals = v
+        serde_bencode::value::Value::Dict(hash_map) => {
+            // create a btree map so output can be sorted...
+            let mut btree_map = BTreeMap::new();
+            for (key, value) in hash_map.into_iter() {
+                btree_map.insert(key, value);
+            }
+            let key_vals = btree_map
                 .into_iter()
                 .map(|(key, val)| {
                     Ok(format!(
