@@ -19,7 +19,7 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
                 .into_iter()
                 .map(|(key, val)| {
                     Ok(format!(
-                        "{}:{}",
+                        "\"{}\":{}",
                         String::from_utf8(key)?,
                         decode_to_string(val)?,
                     ))
