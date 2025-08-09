@@ -68,6 +68,13 @@ impl Client {
         .await
         .context("get_trackers failed")?;
 
+        // check if its a failure
+        if let Ok(failure) = serde_bencode::from_bytes::<TrackerFailure>(&tracker_response) {
+            return Err(anyhow::anyhow!(
+                "Failed to get trackers with reason: {}",
+                failure.failure_reason
+            ));
+        }
         let tracker_response: TrackerResponse = serde_bencode::from_bytes(&tracker_response)?;
 
         tracker_response
@@ -137,4 +144,10 @@ impl Display for AddressAndPort {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}:{}", self.addr, self.port)
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct TrackerFailure {
+    #[serde(rename = "failure reason")]
+    failure_reason: String,
 }
