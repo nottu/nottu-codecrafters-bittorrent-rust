@@ -13,10 +13,11 @@ pub struct Client {
 
 impl Client {
     pub fn new(torrent: Torrent) -> Self {
-        let hostname = hostname::get().unwrap();
-        let hostname = hostname.into_string().unwrap();
+        // let hostname = hostname::get().unwrap();
+        // let hostname = hostname.into_string().unwrap();
 
-        let id = hex::encode(hostname) + "aa";
+        let id = "some_random_peer_id1".to_string();
+        // dbg!(id.len());
 
         let client = reqwest::Client::new();
 
@@ -107,10 +108,10 @@ impl IntoIterator for TrackerParams {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct TrackerResponse {
-    interval: usize,
+    interval: Option<usize>,
     #[serde(with = "serde_bytes")]
     peers: Vec<u8>,
-    min_inerval: Option<usize>,
+    min_interval: Option<usize>,
     complete: Option<usize>,
     incomplete: Option<usize>,
 }
