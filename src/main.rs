@@ -11,7 +11,7 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
                 .into_iter()
                 .map(decode_to_string)
                 .collect::<Result<Vec<String>>>()?
-                .join(", ");
+                .join(",");
             format!("[{vals}]")
         }
         serde_bencode::value::Value::Dict(v) => {
@@ -25,7 +25,7 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
                     ))
                 })
                 .collect::<Result<Vec<String>>>()?
-                .join(", ");
+                .join(",");
             format!("{{{key_vals}}}")
         }
     })
