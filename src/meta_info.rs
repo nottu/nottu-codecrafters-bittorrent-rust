@@ -7,7 +7,7 @@ use sha1::{Digest, Sha1};
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Torrent {
     pub announce: String,
-    #[serde(alias = "created_by")]
+    #[serde(rename = "created by")]
     pub created_by: Option<String>,
     pub info: Info,
 }
@@ -17,7 +17,7 @@ pub struct Torrent {
 pub struct Info {
     pub length: usize,
     pub name: Option<String>,
-    #[serde(alias = "piece length")]
+    #[serde(rename = "piece length")]
     pub piece_length: usize,
     #[serde(with = "serde_bytes")]
     pub pieces: Vec<u8>,
