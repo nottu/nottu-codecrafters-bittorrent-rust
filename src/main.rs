@@ -80,6 +80,12 @@ fn main() -> Result<()> {
                 Ok(())
             })?)
         }
+        "handshake" => Ok(smol::block_on(async {
+            let client = torrent_client::Client::from_path(&args[2])?;
+            let peer_id = client.handshake(&args[3]).await?;
+            println!("Peer ID: {peer_id}");
+            Ok(())
+        })?),
         "test" => {
             let torrent_bytes: [u8; 265] = [
                 100, 56, 58, 97, 110, 110, 111, 117, 110, 99, 101, 53, 53, 58, 104, 116, 116, 112,
