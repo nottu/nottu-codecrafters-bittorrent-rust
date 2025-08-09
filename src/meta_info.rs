@@ -24,7 +24,19 @@ pub struct Info {
 }
 
 impl Info {
-    fn sha1(&self) -> Result<String> {
+    pub fn hash(&self) -> Result<Vec<u8>> {
+        let mut hasher = Sha1::new();
+        let bencoded_info = serde_bencode::to_bytes(self)?;
+        debug_assert_eq!(
+            self,
+            &serde_bencode::from_bytes::<Info>(&bencoded_info).unwrap()
+        );
+        hasher.update(bencoded_info);
+        let hash = hasher.finalize();
+
+        Ok(hash.to_vec())
+    }
+    pub fn sha1(&self) -> Result<String> {
         let mut hasher = Sha1::new();
         let bencoded_info = serde_bencode::to_bytes(self)?;
         debug_assert_eq!(
@@ -34,7 +46,7 @@ impl Info {
         hasher.update(bencoded_info);
 
         let hash = hasher.finalize();
-        Ok(hex::encode(hash))
+        dbg!(Ok(hex::encode(hash)))
     }
     fn piece_hashes(&self) -> Vec<String> {
         self.pieces.chunks(20).map(hex::encode).collect()

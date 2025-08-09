@@ -5,6 +5,7 @@ use anyhow::{Ok, Result};
 use crate::meta_info::Torrent;
 
 mod meta_info;
+mod torrent_client;
 
 pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<String> {
     Ok(match encoded_value {
@@ -68,6 +69,16 @@ fn main() -> Result<()> {
 
             debug_assert_eq!(buf, serde_bencode::to_bytes(&bencoded).unwrap());
             Ok(())
+        }
+        "peers" => {
+            let client = torrent_client::Client::from_path(&args[2])?;
+            Ok(smol::block_on(async {
+                let peers = client.get_trackers().await?;
+                for peer in peers {
+                    println!("{peer}");
+                }
+                Ok(())
+            })?)
         }
         "test" => {
             let torrent_bytes: [u8; 265] = [
