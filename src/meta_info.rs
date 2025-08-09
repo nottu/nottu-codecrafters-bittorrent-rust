@@ -16,7 +16,7 @@ pub struct Torrent {
 #[allow(dead_code)]
 pub struct Info {
     pub length: usize,
-    pub name: String,
+    pub name: Option<String>,
     #[serde(alias = "piece length")]
     pub piece_length: usize,
     #[serde(with = "serde_bytes")]

@@ -63,10 +63,11 @@ fn main() -> Result<()> {
 
             let bencoded: meta_info::Torrent = serde_bencode::from_bytes(&buf)?;
 
-            assert_eq!(buf, serde_bencode::to_bytes(&bencoded).unwrap());
             dbg!(&bencoded);
             dbg!(&buf);
             println!("{}", bencoded);
+            assert_eq!(buf, serde_bencode::to_bytes(&bencoded).unwrap());
+
             Ok(())
         }
         "test" => {
@@ -75,7 +76,7 @@ fn main() -> Result<()> {
                 created_by: Some("mktorrent 1.1".to_string()),
                 info: meta_info::Info {
                     length: 0,
-                    name: "sample.txt".to_string(),
+                    name: Some("sample.txt".to_string()),
                     piece_length: 0,
                     pieces: Vec::new(),
                 },
