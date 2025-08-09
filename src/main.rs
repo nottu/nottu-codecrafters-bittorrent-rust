@@ -20,15 +20,14 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
                 .map(|(key, val)| {
                     Ok(format!(
                         "{}:{}",
+                        String::from_utf8(key)?,
                         decode_to_string(val)?,
-                        String::from_utf8(key)?
                     ))
                 })
                 .collect::<Result<Vec<String>>>()?
                 .join(", ");
             format!("{{{key_vals}}}")
         }
-        _ => unimplemented!(),
     })
 }
 
