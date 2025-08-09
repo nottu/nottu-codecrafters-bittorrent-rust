@@ -36,15 +36,19 @@ impl Info {
         let hash = hasher.finalize();
         Ok(hex::encode(hash))
     }
+    fn piece_hashes(&self) -> Vec<String> {
+        self.pieces.chunks(20).map(hex::encode).collect()
+    }
 }
 
 impl Display for Torrent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let info_hash = self.info.sha1().map_err(|_| std::fmt::Error)?;
+        let piece_hashes = self.info.piece_hashes().join("\n");
         write!(
             f,
-            "Tracker URL: {}\nLength: {}\nInfo Hash: {info_hash}",
-            self.announce, self.info.length,
+            "Tracker URL: {}\nLength: {}\nInfo Hash: {info_hash}\nPiece Length: {},\nPiece Hashes:\n{piece_hashes}",
+            self.announce, self.info.length, self.info.piece_length,
         )
     }
 }

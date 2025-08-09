@@ -64,12 +64,9 @@ fn main() -> Result<()> {
             torrent_file.read_to_end(&mut buf)?;
 
             let bencoded: meta_info::Torrent = serde_bencode::from_bytes(&buf)?;
-
-            dbg!(&bencoded);
-            dbg!(&buf);
             println!("{}", bencoded);
-            assert_eq!(buf, serde_bencode::to_bytes(&bencoded).unwrap());
 
+            debug_assert_eq!(buf, serde_bencode::to_bytes(&bencoded).unwrap());
             Ok(())
         }
         "test" => {
