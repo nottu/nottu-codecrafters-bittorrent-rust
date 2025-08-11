@@ -4,6 +4,10 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+pub mod client;
+mod peer;
+pub use client::Client;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Torrent {
     pub announce: String,
