@@ -81,11 +81,12 @@ fn main() -> Result<()> {
             Ok(())
         })?),
         "download_piece" => Ok(smol::block_on(async {
-            let _output_path = &args[3];
+            let output_path = &args[3];
             let piece_index = args[5].parse::<usize>()?;
             let client = torrent::Client::from_path(&args[4])?;
 
-            let _data = client.download_piece(piece_index).await?;
+            let data = client.download_piece(piece_index).await?;
+            std::fs::write(output_path, &data)?;
             Ok(())
         })?),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),

@@ -156,6 +156,12 @@ impl Client {
             let PeerMessage::Piece(piece_data) = response else {
                 return Err(anyhow::anyhow!("expected a Piece got something else"));
             };
+            eprintln!(
+                "Index: {}\nOffset: {}\nLen: {}",
+                piece_data.index,
+                piece_data.offset,
+                piece_data.data.len(),
+            );
             if piece_data.index != block_request.index
                 || piece_data.offset != block_request.offset
                 || piece_data.data.len() != block_request.length
@@ -172,6 +178,7 @@ impl Client {
                 .copy_from_slice(&piece_data.data);
             // increase offset
             block_offset += block_len;
+            eprintln!("bytes remaining: {}", piece_len - block_offset);
         }
 
         let mut hasher = sha1::Sha1::new();
@@ -187,6 +194,7 @@ impl Client {
                 calculated_hash
             ));
         }
+        eprintln!("Hashes match, piece downloaded!");
         Ok(output)
     }
 }

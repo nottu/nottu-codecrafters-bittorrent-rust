@@ -40,7 +40,7 @@ impl PeerConnection {
         // aleready read 5 bytes, payload size is remaning bytes.
         let payload_size = (message_len - 1) as usize;
         let mut payload_buf = vec![0; payload_size];
-        self.connection.read(&mut payload_buf).await?;
+        self.connection.read_exact(&mut payload_buf).await?;
 
         match message_type {
             1 => Ok(PeerMessage::Unchoke),
@@ -63,7 +63,7 @@ impl PeerConnection {
                     data,
                 }))
             }
-            _ => Err(anyhow::anyhow!("Unknown message type {message_type}")),
+            _ => Err(anyhow::anyhow!("Unknown message type {message_type}",)),
         }
     }
 }
@@ -156,8 +156,12 @@ impl HandshakeMessage {
 
         // 3. Read reserved bytes
         if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES {
-            bail!("Reserved bytes have non zero values");
+            // bail!(
+            //     "Reserved bytes have non zero values {:?}",
+            //     &bytes[cursor..cursor + 8]
+            // );
         }
+        cursor += 8;
 
         // 4. Read info_hash
         let hash = bytes[cursor..cursor + 20].to_vec();
@@ -201,23 +205,32 @@ impl PeerMessage {
             Self::Unchoke => Vec::from(Self::UNCHOKE_MESSAGE),
             Self::Interested => Vec::from(Self::INTERESTED_MESSAGE),
             Self::Bitfield(v) => {
-                let mut o = Vec::with_capacity(v.len() + 4);
-                o.put_slice(&(v.len() as u32).to_be_bytes());
-                o.push(5); // message id
-                o.put_slice(&v);
-                o
+                let mut output = Vec::with_capacity(v.len() + 4);
+                output.put_slice(&(v.len() as u32).to_be_bytes());
+                output.push(5); // message id
+                output.put_slice(&v);
+                output
             }
             Self::Request(request) => {
-                let mut o = Vec::with_capacity(4 + 1 + 12); // 4 bytes for length prefix, 1 for message ID, 12 for payload
+                let mut output = Vec::with_capacity(4 + 1 + 12); // 4 bytes for length prefix, 1 for message ID, 12 for payload
                 let message_len: u32 = 1 + 4 + 4 + 4; // 1 (message ID) + 4 (index) + 4 (begin) + 4 (length) = 13
-                o.put_slice(&message_len.to_be_bytes());
-                o.push(6); // Message ID for Request
-                o.put_slice(&(request.index as u32).to_be_bytes());
-                o.put_slice(&(request.offset as u32).to_be_bytes());
-                o.put_slice(&(request.length as u32).to_be_bytes());
-                o
+                output.put_slice(&message_len.to_be_bytes());
+                output.push(6); // Message ID for Request
+                output.put_slice(&(request.index as u32).to_be_bytes());
+                output.put_slice(&(request.offset as u32).to_be_bytes());
+                output.put_slice(&(request.length as u32).to_be_bytes());
+                output
             }
-            Self::Piece(_) => todo!(),
+            Self::Piece(piece) => {
+                let mut output = Vec::with_capacity(4 + 1 + piece.data.len() + 8);
+                let message_len: u32 = (output.len() - 4) as u32;
+                output.put_slice(&message_len.to_be_bytes());
+                output.push(7); // Message ID for Request
+                output.put_slice(&(piece.index as u32).to_be_bytes());
+                output.put_slice(&(piece.offset as u32).to_be_bytes());
+                output.put_slice(&piece.data);
+                output
+            }
         }
     }
 
