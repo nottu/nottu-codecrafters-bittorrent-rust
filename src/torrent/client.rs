@@ -125,6 +125,19 @@ impl Client {
         }
     }
 
+    pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
+        for piece_idx in 0..self.torrent.num_pieces() {
+            let piece_data = self.download_piece(piece_idx).await?;
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(output_path)?;
+            file.write_all(&piece_data)?;
+        }
+        Ok(())
+    }
+
     pub async fn download_piece(&mut self, piece_idx: usize) -> Result<Vec<u8>> {
         let num_pieces = self.torrent.num_pieces();
         let piece_len = self.get_piece_len(piece_idx);

@@ -91,6 +91,15 @@ fn main() -> Result<()> {
             std::fs::write(output_path, &data)?;
             Ok(())
         })?),
+        "download" => Ok(smol::block_on(async {
+            let output_path = &args[3];
+
+            let torrent = Torrent::try_new_from_file(&args[4])?;
+            let mut client = torrent::Client::new(torrent);
+
+            client.download_file(output_path).await?;
+            Ok(())
+        })?),
         "test" => Ok(smol::block_on(async {
             let torrent = Torrent {
                 tracker_url: "http://bittorrent-test-tracker.codecrafters.io/announce".to_string(),
