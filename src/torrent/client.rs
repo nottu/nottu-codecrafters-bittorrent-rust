@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt::Display, net::Ipv4Addr};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
@@ -129,8 +129,13 @@ impl Client {
         if let Err(e) = smol::fs::remove_file(output_path).await {
             eprintln!("Failed to delete file {output_path} with error: {e}")
         }
+        self.find_peers().await?;
         // TODO download pieces into separate files and then merge them?
         for piece_idx in 0..self.torrent.num_pieces() {
+            eprintln!(
+                "Downloading Piece {piece_idx}/{}",
+                self.torrent.num_pieces()
+            );
             let piece_data = self.download_piece(piece_idx).await?;
             let mut file = smol::fs::OpenOptions::new()
                 .create(true)
@@ -138,6 +143,18 @@ impl Client {
                 .open(output_path)
                 .await?;
             file.write_all(&piece_data).await?;
+        }
+        let actual_file_size = smol::fs::metadata(output_path)
+            .await
+            .context("Failed to get metadata for downloaded file")?
+            .len() as usize;
+
+        if actual_file_size != self.torrent.file_size {
+            bail!(
+                "Downloaded file size mismatch. Expected: {}, Got: {}",
+                self.torrent.file_size,
+                actual_file_size
+            );
         }
         eprintln!("File download completed.");
         Ok(())
@@ -152,7 +169,7 @@ impl Client {
             ));
         }
         eprintln!(
-            "Downloading piece: {piece_idx} with hash {}",
+            "Downloading piece: {piece_idx} with hash {} and len {piece_len}",
             self.torrent.piece_hashes()[piece_idx]
         );
 
@@ -179,11 +196,6 @@ impl Client {
             self.find_peers().await?;
         }
 
-        eprintln!(
-            "downloading {} pieces, size: {}",
-            piece_len / PIECE_BLOCK_LEN,
-            piece_len
-        );
         let mut downloaded_cnt = 0;
         // let mut block_requests = block_requests.skip(11);
         let mut queued_requests = FuturesUnordered::new();
@@ -198,12 +210,10 @@ impl Client {
         while let Some(maybe_piece) = queued_requests.next().await {
             let Ok((peer, piece_data)) = maybe_piece else {
                 let err = maybe_piece.unwrap_err();
-                eprintln!("failed to retrieve piece with {err}");
-                eprintln!("retry?");
-                continue;
+                bail!("failed to retrieve block with {err}");
             };
             downloaded_cnt += 1;
-            eprintln!("dowloaded {downloaded_cnt} pieces");
+            eprintln!("blocks dowloaded {downloaded_cnt}");
             output[piece_data.offset..piece_data.offset + piece_data.data.len()]
                 .copy_from_slice(&piece_data.data);
             if let Some(next_block) = block_requests.next() {
@@ -218,11 +228,11 @@ impl Client {
         let expected_hash = self.torrent.piece_hashes[piece_idx];
 
         if calculated_hash != expected_hash {
-            return Err(anyhow::anyhow!(
+            bail!(
                 "Hash mismatch for piece {piece_idx}. Expected: {:?}, Got: {:?}",
                 expected_hash,
                 calculated_hash
-            ));
+            );
         }
         eprintln!("Hashes match, piece {piece_idx} downloaded!");
         Ok(output)

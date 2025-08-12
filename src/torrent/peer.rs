@@ -71,7 +71,6 @@ impl PeerConnection {
 
     async fn read_message(&mut self) -> Result<PeerMessage> {
         // read message header (size, and type)
-        eprintln!("reading response");
         let mut buf = [0; 5];
         self.connection.read_exact(&mut buf).await?;
         let message_len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
