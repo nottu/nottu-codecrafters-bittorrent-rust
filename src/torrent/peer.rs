@@ -114,22 +114,20 @@ impl PeerConnection {
         let bit_pos_in_byte = idx % 8;
 
         if byte_idx >= self.pieces.len() {
-            // The piece index is out of the bounds of the received bitfield.
-            // This implies the peer doesn't have this piece (or at least hasn't
-            // indicated it in its bitfield).
             return false;
         }
 
-        let byte = self.pieces[byte_idx];
-        // BitTorrent bitfields are typically MSB-first.
+        let bitfield = self.pieces[byte_idx];
+        // MSB bitfield.
         // The 0th bit corresponds to the most significant bit (1 << 7),
         // the 1st bit to (1 << 6), and so on, up to the 7th bit (1 << 0).
         let mask = 1 << (7 - bit_pos_in_byte);
 
-        (byte & mask) != 0
+        (bitfield & mask) != 0
     }
 
     pub async fn get_block(&mut self, block_request: BlockRequest) -> Result<(&mut Self, Piece)> {
+        // TODO move elsewhere?
         if self.pieces.is_empty() {
             self.get_available_pieces().await?;
         }
@@ -141,7 +139,7 @@ impl PeerConnection {
             );
         }
 
-        if !self.interested || self.chocked {
+        if !self.interested {
             eprintln!("Letting peer {} know we're interested", self.id);
 
             // Send Interested message
@@ -165,10 +163,6 @@ impl PeerConnection {
             }
         }
 
-        if self.chocked {
-            bail!("Still choked! Now what?")
-        }
-
         eprintln!("requesting piece {block_request:?}");
         // BlockRequest is a Copy type, so passing it here creates a copy.
         // The original `block_request` remains available for error returns.
@@ -183,28 +177,12 @@ impl PeerConnection {
 
         // check it's the same piece we requested.
         match response {
-            PeerMessage::Piece(piece_data) => {
-                if piece_data.index != block_request.index
-                    || piece_data.offset != block_request.offset
-                    || piece_data.data.len() != block_request.length
-                {
-                    bail!(
-                        "recieved a different piece than requested. Expected {block_request:?}\nGot: index: {}, offset: {}, length: {}",
-                        piece_data.index,
-                        piece_data.offset,
-                        piece_data.data.len()
-                    )
-                } else {
-                    Ok((self, piece_data))
-                }
-            }
+            PeerMessage::Piece(piece_data) => Ok((self, piece_data)),
             PeerMessage::Choke => {
                 self.chocked = true;
-                bail!("Got choked after request");
+                bail!("Got choked after request")
             }
-            _ => {
-                bail!("Expected a Piece message after request, got {:?}", response);
-            }
+            _ => bail!("Expected a Piece message after request, got {:?}", response),
         }
     }
 }
@@ -259,8 +237,6 @@ impl HandshakeMessage {
     /// Trailing bytes after the handshake message will be ignored by this parser,
     /// as it's common for subsequent messages to be concatenated in the same TCP buffer.
     pub fn try_from_bytes(bytes: &[u8]) -> Result<Self> {
-        use anyhow::bail;
-
         if bytes.len() != Self::HANDSHAKE_TOTAL_LEN {
             bail!(
                 "Handshake message too short: expected at least {} bytes, got {}",
@@ -297,33 +273,20 @@ impl HandshakeMessage {
 
         // 3. Read reserved bytes
         if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES {
-            // bail!(
-            //     "Reserved bytes have non zero values {:?}",
-            //     &bytes[cursor..cursor + 8]
-            // );
+            // TODO: log as warning
+            eprintln!(
+                "Reserved bytes have non zero values {:?}",
+                &bytes[cursor..cursor + 8]
+            );
         }
         cursor += 8;
 
         // 4. Read info_hash
         let hash = bytes[cursor..cursor + 20].to_vec();
         cursor += 20;
-        if hash.len() != 20 {
-            // Defensive check
-            bail!(
-                "Info hash has incorrect length: expected 20, got {}",
-                hash.len()
-            );
-        }
 
         // 5. Read peer_id
         let peer_id = bytes[cursor..cursor + 20].to_vec();
-        if peer_id.len() != 20 {
-            // Defensive check
-            bail!(
-                "Peer ID has incorrect length: expected 20, got {}",
-                peer_id.len()
-            );
-        }
 
         Ok(Self { hash, peer_id })
     }
@@ -420,7 +383,3 @@ pub struct Piece {
     pub offset: usize,
     pub data: Vec<u8>,
 }
-
-// pub struct PeerPool {
-//     peers: HashSet<PeerConnection>,
-// }

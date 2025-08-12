@@ -24,17 +24,13 @@ pub struct Info {
 }
 
 impl Info {
-    pub fn hash(&self) -> Result<Vec<u8>> {
+    pub fn hash(&self) -> Result<[u8; 20]> {
         let mut hasher = Sha1::new();
         let bencoded_info = serde_bencode::to_bytes(self)?;
-        debug_assert_eq!(
-            self,
-            &serde_bencode::from_bytes::<Info>(&bencoded_info).unwrap()
-        );
         hasher.update(bencoded_info);
-        let hash = hasher.finalize();
 
-        Ok(hash.to_vec())
+        let hash = hasher.finalize();
+        Ok(hash.try_into()?)
     }
 }
 
@@ -60,7 +56,6 @@ impl Torrent {
     }
     pub fn try_new_from_bytes(bytes: &[u8]) -> Result<Self> {
         let torrent: TorrentFile = serde_bencode::from_bytes(&bytes)?;
-        let info_hash: [u8; 20] = torrent.info.hash()?.as_slice().try_into()?;
 
         let piece_hashes = torrent
             .info
@@ -69,14 +64,14 @@ impl Torrent {
             .map(|hash_slice| hash_slice.try_into().map_err(anyhow::Error::from))
             .collect::<Result<Vec<[u8; 20]>>>()?;
 
-        Ok(dbg!(Self {
+        Ok(Self {
             tracker_url: torrent.announce,
             _created_by: torrent.created_by,
-            info_hash,
+            info_hash: torrent.info.hash()?,
             file_size: torrent.info.length,
             piece_len: torrent.info.piece_length,
             piece_hashes,
-        }))
+        })
     }
     pub fn info(&self) -> String {
         format!(

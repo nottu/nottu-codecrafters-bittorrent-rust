@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
-use smol::stream::StreamExt;
+use smol::{io::AsyncWriteExt, stream::StreamExt};
 
 use crate::torrent::{
     PIECE_BLOCK_LEN,
@@ -126,15 +126,18 @@ impl Client {
     }
 
     pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
+        smol::fs::remove_file(output_path).await?;
+        // TODO download pieces into separate files and then merge them?
         for piece_idx in 0..self.torrent.num_pieces() {
             let piece_data = self.download_piece(piece_idx).await?;
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
+            let mut file = smol::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(output_path)?;
-            file.write_all(&piece_data)?;
+                .open(output_path)
+                .await?;
+            file.write_all(&piece_data).await?;
         }
+        eprintln!("File download completed.");
         Ok(())
     }
 
@@ -219,7 +222,7 @@ impl Client {
                 calculated_hash
             ));
         }
-        eprintln!("Hashes match, piece downloaded!");
+        eprintln!("Hashes match, piece {piece_idx} downloaded!");
         Ok(output)
     }
 }

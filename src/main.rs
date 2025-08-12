@@ -51,23 +51,18 @@ fn main() -> Result<()> {
 
     match command.as_str() {
         "decode" => {
-            let encoded_value = &args[2];
-            let decoded_value = decode_to_string(serde_bencode::from_str(encoded_value)?)?;
-
+            let decoded_value = decode_to_string(serde_bencode::from_str(&args[2])?)?;
             println!("{}", decoded_value);
             Ok(())
         }
         "info" => {
             let torrent = Torrent::try_new_from_file(&args[2])?;
             println!("{}", torrent.info());
-
             Ok(())
         }
         "peers" => Ok(smol::block_on(async {
             let torrent = Torrent::try_new_from_file(&args[2])?;
-
             let client = torrent::Client::new(torrent);
-
             for peer in client.list_peers().await? {
                 println!("{peer}");
             }
@@ -98,64 +93,6 @@ fn main() -> Result<()> {
             let mut client = torrent::Client::new(torrent);
 
             client.download_file(output_path).await?;
-            Ok(())
-        })?),
-        "test" => Ok(smol::block_on(async {
-            let torrent = Torrent {
-                tracker_url: "http://bittorrent-test-tracker.codecrafters.io/announce".to_string(),
-                _created_by: Some("mktorrent 1.1".to_string()),
-                info_hash: [
-                    112, 237, 202, 194, 97, 26, 136, 41, 235, 244, 103, 166, 132, 159, 93, 132, 8,
-                    217, 216, 244,
-                ],
-                file_size: 2549700,
-                piece_len: 262144,
-                piece_hashes: vec![
-                    [
-                        1, 204, 23, 187, 230, 15, 165, 165, 47, 100, 189, 95, 91, 100, 217, 146,
-                        134, 213, 10, 165,
-                    ],
-                    [
-                        131, 143, 112, 60, 247, 246, 240, 141, 28, 73, 126, 211, 144, 223, 120,
-                        249, 13, 95, 117, 102,
-                    ],
-                    [
-                        69, 191, 16, 151, 75, 88, 22, 73, 30, 48, 98, 139, 120, 163, 130, 202, 54,
-                        196, 224, 95,
-                    ],
-                    [
-                        132, 190, 75, 216, 85, 179, 75, 206, 220, 12, 110, 152, 246, 109, 62, 124,
-                        99, 53, 61, 30,
-                    ],
-                    [
-                        134, 66, 122, 201, 77, 110, 79, 33, 166, 208, 214, 200, 183, 255, 164, 195,
-                        147, 195, 177, 49,
-                    ],
-                    [
-                        124, 112, 205, 95, 68, 209, 172, 85, 5, 203, 133, 93, 82, 108, 235, 15, 95,
-                        28, 213, 227,
-                    ],
-                    [
-                        55, 150, 171, 5, 175, 31, 168, 116, 23, 58, 10, 108, 18, 152, 98, 90, 212,
-                        123, 79, 230,
-                    ],
-                    [
-                        39, 42, 143, 248, 252, 134, 91, 5, 61, 151, 74, 120, 104, 20, 20, 179, 128,
-                        119, 215, 177,
-                    ],
-                    [
-                        176, 113, 40, 211, 166, 1, 128, 98, 191, 231, 121, 219, 150, 211, 169, 60,
-                        5, 251, 129, 212,
-                    ],
-                    [
-                        122, 255, 201, 79, 9, 133, 185, 133, 235, 136, 138, 54, 236, 146, 101, 40,
-                        33, 162, 27, 228,
-                    ],
-                ],
-            };
-            let mut client = torrent::Client::new(torrent);
-
-            let _data = client.download_piece(0).await?;
             Ok(())
         })?),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),
