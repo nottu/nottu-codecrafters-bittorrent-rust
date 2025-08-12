@@ -1,8 +1,4 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    fmt::Display,
-    net::Ipv4Addr,
-};
+use std::{collections::HashMap, fmt::Display, net::Ipv4Addr};
 
 use anyhow::{Context, Result};
 use futures::stream::FuturesUnordered;
@@ -181,13 +177,11 @@ impl Client {
         }
 
         let mut output = vec![0; piece_len];
-        let mut pieces_to_retry = VecDeque::new();
         while let Some(maybe_piece) = queued_requests.next().await {
             let Ok((peer, piece_data)) = maybe_piece else {
-                let (err, original_request, _peer) = maybe_piece.unwrap_err();
-                eprintln!("failed to retrieve piece {original_request:?} with {err}");
+                let err = maybe_piece.unwrap_err();
+                eprintln!("failed to retrieve piece with {err}");
                 eprintln!("retry?");
-                pieces_to_retry.push_back(original_request);
                 continue;
             };
             downloaded_cnt += 1;
@@ -196,9 +190,7 @@ impl Client {
                 .copy_from_slice(&piece_data.data);
             if let Some(next_block) = block_requests.next() {
                 queued_requests.push(peer.get_block(next_block));
-            } else if let Some(next_block) = pieces_to_retry.pop_front() {
-                queued_requests.push(peer.get_block(next_block));
-            };
+            }
         }
 
         let mut hasher = sha1::Sha1::new();
