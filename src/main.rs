@@ -146,7 +146,7 @@ fn main() -> Result<()> {
             };
             let mut client = torrent::Client::new(torrent);
 
-            let _data = client.download_piece(9).await?;
+            let _data = client.download_piece(0).await?;
             Ok(())
         })?),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),

@@ -121,9 +121,17 @@ impl Client {
         Ok(peer_connection.id)
     }
 
+    fn get_piece_len(&self, piece_idx: usize) -> usize {
+        if piece_idx == self.torrent.num_pieces() - 1 {
+            self.torrent.file_size - piece_idx * self.torrent.piece_len
+        } else {
+            self.torrent.piece_len
+        }
+    }
+
     pub async fn download_piece(&mut self, piece_idx: usize) -> Result<Vec<u8>> {
         let num_pieces = self.torrent.num_pieces();
-        let piece_len = self.torrent.file_size - piece_idx * self.torrent.piece_len;
+        let piece_len = self.get_piece_len(piece_idx);
         if piece_idx >= num_pieces {
             return Err(anyhow::anyhow!(
                 "piece_idx out of bounds, requested: {piece_idx}, num pieces: {num_pieces}"
