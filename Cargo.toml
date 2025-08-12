@@ -19,3 +19,4 @@ sha1 = "0.10.6"                                        # hashing
 smol = "2.0.2"
 tempfile = "3"                                         # creating temporary directories
 url = "2.5.4"
+urlencoding = "2.1.3"

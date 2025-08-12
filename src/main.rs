@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, env};
 
 use anyhow::{Ok, Result};
 
-use crate::torrent::Torrent;
+use crate::torrent::{Magnet, Torrent};
 
 mod torrent;
 
@@ -64,6 +64,7 @@ fn main() -> Result<()> {
         "handshake" => handshake(&args[2], &args[3]),
         "download_piece" => download_piece(&args[4], &args[3], args[5].parse::<usize>()?),
         "download" => download(&args[4], &args[3]),
+        "magnet_parse" => magnet_parse(&args[2]),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),
     }
 }
@@ -107,4 +108,13 @@ fn download(file_path: &str, output_path: &str) -> Result<()> {
         client.download_file(output_path).await?;
         Ok(())
     })
+}
+
+fn magnet_parse(magnet_link: &str) -> Result<()> {
+    let magnet = Magnet::new(magnet_link)?;
+    println!(
+        "Tracker URL: {}\nInfo Hash: {}",
+        magnet.tracker_url, magnet.info_hash
+    );
+    Ok(())
 }
