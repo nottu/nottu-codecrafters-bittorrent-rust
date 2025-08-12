@@ -65,9 +65,10 @@ fn main() -> Result<()> {
         }
         "peers" => Ok(smol::block_on(async {
             let torrent = Torrent::try_new_from_file(&args[2])?;
+
             let client = torrent::Client::new(torrent);
-            let peers = client.get_trackers().await?;
-            for peer in peers {
+
+            for peer in client.list_peers().await? {
                 println!("{peer}");
             }
             Ok(())
@@ -84,7 +85,7 @@ fn main() -> Result<()> {
             let piece_index = args[5].parse::<usize>()?;
 
             let torrent = Torrent::try_new_from_file(&args[4])?;
-            let client = torrent::Client::new(torrent);
+            let mut client = torrent::Client::new(torrent);
 
             let data = client.download_piece(piece_index).await?;
             std::fs::write(output_path, &data)?;

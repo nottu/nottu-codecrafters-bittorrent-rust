@@ -1,4 +1,6 @@
-use anyhow::Result;
+use std::usize;
+
+use anyhow::{Context, Result, bail};
 use bytes::BufMut;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -9,6 +11,7 @@ pub struct PeerConnection {
     connection: smol::net::TcpStream,
     chocked: bool,
     interested: bool,
+    pieces: Vec<u8>,
 }
 
 impl PeerConnection {
@@ -25,19 +28,29 @@ impl PeerConnection {
         if response.hash != info_hash {
             return Err(anyhow::anyhow!("Info hash from handshake does not match"));
         }
-        Ok(Self {
+        let mut s = Self {
             id: hex::encode(&response.peer_id),
             connection,
             chocked: true,
             interested: false,
-        })
+            pieces: vec![],
+        };
+        let message = s.read_message().await?;
+        let PeerMessage::Bitfield(bitfiled) = message else {
+            // change something else to message type
+            return Err(anyhow::anyhow!(
+                "Expected Bitfield message, got something else"
+            ));
+        };
+        s.pieces = bitfiled;
+        Ok(s)
     }
 
-    pub async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
+    async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
         Ok(self.connection.write_all(&message.into_bytes()).await?)
     }
 
-    pub async fn read_message(&mut self) -> Result<PeerMessage> {
+    async fn read_message(&mut self) -> Result<PeerMessage> {
         // read message header (size, and type)
         let mut buf = [0; 5];
         self.connection.read(&mut buf).await?;
@@ -74,12 +87,90 @@ impl PeerConnection {
             _ => Err(anyhow::anyhow!("Unknown message type {message_type}",)),
         }
     }
+
+    pub fn has_piece(&self, idx: usize) -> bool {
+        let byte_idx = idx / 8;
+        let bit_pos_in_byte = idx % 8;
+
+        if byte_idx >= self.pieces.len() {
+            // The piece index is out of the bounds of the received bitfield.
+            // This implies the peer doesn't have this piece (or at least hasn't
+            // indicated it in its bitfield).
+            return false;
+        }
+
+        let byte = self.pieces[byte_idx];
+        // BitTorrent bitfields are typically MSB-first.
+        // The 0th bit corresponds to the most significant bit (1 << 7),
+        // the 1st bit to (1 << 6), and so on, up to the 7th bit (1 << 0).
+        let mask = 1 << (7 - bit_pos_in_byte);
+
+        (byte & mask) != 0
+    }
+
+    pub async fn get_block(&mut self, block_request: BlockRequest) -> Result<Piece> {
+        if !self.has_piece(block_request.index) {
+            bail!(
+                "Peer {} doesn't have piece {}",
+                self.id,
+                block_request.index
+            );
+        }
+
+        if !self.interested {
+            eprint!("Letting peer {} know we're interested", self.id);
+
+            self.write_message(PeerMessage::Interested)
+                .await
+                .context("Failed to send Interested message")?;
+
+            eprint!("Waiting for unchoke signal");
+
+            let response = self.read_message().await?;
+            match response {
+                PeerMessage::Unchoke => {
+                    self.chocked = false;
+                    self.interested = true;
+                }
+                _ => bail!("Expected unchoke message, got {:?}", response),
+            }
+        }
+
+        if self.chocked {
+            bail!("Still chocked! Now what?")
+        }
+
+        self.write_message(PeerMessage::Request(block_request))
+            .await?;
+
+        let response = self.read_message().await?;
+
+        // check it's the same piece we requested.
+        match response {
+            PeerMessage::Piece(piece_data) => {
+                if piece_data.index != block_request.index
+                    || piece_data.offset != block_request.offset
+                    || piece_data.data.len() != block_request.length
+                {
+                    bail!(
+                        "recieved a different piece than requested. Expected {block_request:?}\nGot: index: {}, offset: {}, length: {}",
+                        piece_data.index,
+                        piece_data.offset,
+                        piece_data.data.len()
+                    );
+                } else {
+                    Ok(piece_data)
+                }
+            }
+            _ => bail!("expected a Piece got something else"),
+        }
+    }
 }
 
 #[derive(Debug)]
-pub struct HandshakeMessage {
-    pub hash: Vec<u8>,
-    pub peer_id: Vec<u8>,
+struct HandshakeMessage {
+    hash: Vec<u8>,
+    peer_id: Vec<u8>,
 }
 
 impl HandshakeMessage {
@@ -197,7 +288,7 @@ impl HandshakeMessage {
 }
 
 #[derive(Debug)]
-pub enum PeerMessage {
+enum PeerMessage {
     Unchoke,               // 1
     Interested,            // 2
     Bitfield(Vec<u8>),     // 5
@@ -208,7 +299,7 @@ pub enum PeerMessage {
 impl PeerMessage {
     const UNCHOKE_MESSAGE: [u8; 5] = [0, 0, 0, 1, 1];
     const INTERESTED_MESSAGE: [u8; 5] = [0, 0, 0, 1, 2];
-    pub fn into_bytes(self) -> Vec<u8> {
+    fn into_bytes(self) -> Vec<u8> {
         match self {
             Self::Unchoke => Vec::from(Self::UNCHOKE_MESSAGE),
             Self::Interested => Vec::from(Self::INTERESTED_MESSAGE),
@@ -240,17 +331,6 @@ impl PeerMessage {
                 output
             }
         }
-    }
-
-    pub fn is_unchoke(&self) -> bool {
-        matches!(self, Self::Unchoke)
-    }
-    #[allow(dead_code)]
-    pub fn is_interested(&self) -> bool {
-        matches!(self, Self::Interested)
-    }
-    pub fn is_bitfield(&self) -> bool {
-        matches!(self, Self::Bitfield(_))
     }
 }
 
