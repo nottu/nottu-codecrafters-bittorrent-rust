@@ -1,6 +1,8 @@
-use std::{collections::BTreeMap, env, fs::File, io::Read};
+use std::{collections::BTreeMap, env};
 
 use anyhow::{Ok, Result};
+
+use crate::torrent::Torrent;
 
 mod torrent;
 
@@ -56,18 +58,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         "info" => {
-            let mut torrent_file = File::open(&args[2])?;
-
-            let mut buf = Vec::new();
-            torrent_file.read_to_end(&mut buf)?;
-
-            let bencoded: torrent::Torrent = serde_bencode::from_bytes(&buf)?;
-            println!("{}", bencoded);
+            let torrent = Torrent::try_new_from_file(&args[2])?;
+            println!("{}", torrent.info());
 
             Ok(())
         }
         "peers" => Ok(smol::block_on(async {
-            let client = torrent::Client::from_path(&args[2])?;
+            let torrent = Torrent::try_new_from_file(&args[2])?;
+            let client = torrent::Client::new(torrent);
             let peers = client.get_trackers().await?;
             for peer in peers {
                 println!("{peer}");
@@ -75,7 +73,8 @@ fn main() -> Result<()> {
             Ok(())
         })?),
         "handshake" => Ok(smol::block_on(async {
-            let client = torrent::Client::from_path(&args[2])?;
+            let torrent = Torrent::try_new_from_file(&args[2])?;
+            let client = torrent::Client::new(torrent);
             let peer_id = client.handshake(&args[3]).await?;
             println!("Peer ID: {peer_id}");
             Ok(())
@@ -83,7 +82,9 @@ fn main() -> Result<()> {
         "download_piece" => Ok(smol::block_on(async {
             let output_path = &args[3];
             let piece_index = args[5].parse::<usize>()?;
-            let client = torrent::Client::from_path(&args[4])?;
+
+            let torrent = Torrent::try_new_from_file(&args[4])?;
+            let client = torrent::Client::new(torrent);
 
             let data = client.download_piece(piece_index).await?;
             std::fs::write(output_path, &data)?;

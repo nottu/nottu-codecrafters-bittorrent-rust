@@ -2,9 +2,13 @@ use anyhow::Result;
 use bytes::BufMut;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
+#[derive(Debug)]
+#[allow(dead_code)]
 pub struct PeerConnection {
     pub id: String,
     connection: smol::net::TcpStream,
+    chocked: bool,
+    interested: bool,
 }
 
 impl PeerConnection {
@@ -24,11 +28,15 @@ impl PeerConnection {
         Ok(Self {
             id: hex::encode(&response.peer_id),
             connection,
+            chocked: true,
+            interested: false,
         })
     }
+
     pub async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
         Ok(self.connection.write_all(&message.into_bytes()).await?)
     }
+
     pub async fn read_message(&mut self) -> Result<PeerMessage> {
         // read message header (size, and type)
         let mut buf = [0; 5];

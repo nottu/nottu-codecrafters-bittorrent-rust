@@ -1,12 +1,12 @@
-use std::{fmt::Display, fs::File, io::Read, net::Ipv4Addr};
+use std::{fmt::Display, net::Ipv4Addr};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
 use crate::torrent::{
-    Torrent,
     peer::{BlockRequest, PeerConnection, PeerMessage},
+    torrent::Torrent,
 };
 
 pub struct Client {
@@ -30,29 +30,19 @@ impl Client {
         }
     }
 
-    pub fn from_path(torrent_path: &str) -> Result<Self> {
-        let torrent: Torrent = {
-            let mut torrent_file = File::open(torrent_path)?;
-            let mut buf = Vec::new();
-            torrent_file.read_to_end(&mut buf)?;
-            serde_bencode::from_bytes(&buf)?
-        };
-        Ok(Self::new(torrent))
-    }
-
     pub async fn get_trackers(&self) -> Result<Vec<AddressAndPort>> {
-        let info_hash = self.torrent.info.hash()?;
+        let info_hash = self.torrent.info_hash;
         let info_hash: String = url::form_urlencoded::byte_serialize(&info_hash).collect();
         let params = TrackerParams {
             peer_id: self.id.clone(),
             port: 6881,
             uploaded: 0,
             downloaded: 0,
-            left: self.torrent.info.length,
+            left: self.torrent.info_len,
             compact: 1,
         };
 
-        let mut url = reqwest::Url::parse_with_params(&self.torrent.announce, params)?;
+        let mut url = reqwest::Url::parse_with_params(&self.torrent.tracker_url, params)?;
         let mut query = url.query().unwrap().to_owned();
         query.push_str(&format!("&info_hash={}", info_hash));
         url.set_query(Some(&query));
@@ -88,22 +78,22 @@ impl Client {
     }
 
     pub async fn handshake(&self, peer: &str) -> Result<String> {
-        let info_hash = self.torrent.info.hash()?;
+        let info_hash = self.torrent.info_hash;
         let peer_connection =
             PeerConnection::try_connection(peer, &info_hash, self.id.as_bytes()).await?;
         Ok(peer_connection.id)
     }
 
     pub async fn download_piece(&self, piece_idx: usize) -> Result<Vec<u8>> {
-        let num_pieces = self.torrent.info.pieces.len() / 20;
-        if piece_idx >= self.torrent.info.pieces.len() {
+        let num_pieces = self.torrent.num_pieces();
+        if piece_idx >= num_pieces {
             return Err(anyhow::anyhow!(
                 "piece_idx out of bounds, requested: {piece_idx}, num pieces: {num_pieces}"
             ));
         }
         eprintln!(
             "Downloading piece: {piece_idx} with hash {}",
-            self.torrent.info.pieces[piece_idx]
+            self.torrent.piece_hashes()[piece_idx]
         );
         let peer = self
             .get_trackers()
@@ -113,7 +103,7 @@ impl Client {
             .next()
             .unwrap_or_default();
 
-        let info_hash = self.torrent.info.hash()?;
+        let info_hash = self.torrent.info_hash;
         let mut peer_connection =
             PeerConnection::try_connection(&peer, &info_hash, self.id.as_bytes()).await?;
 
@@ -135,7 +125,7 @@ impl Client {
             ));
         }
 
-        let piece_len = self.torrent.info.piece_length;
+        let piece_len = self.torrent.piece_len;
 
         let mut output = vec![0; piece_len];
         let mut block_offset = 0;
@@ -185,7 +175,7 @@ impl Client {
         hasher.update(&output);
         let calculated_hash: [u8; 20] = hasher.finalize().into();
 
-        let expected_hash = &self.torrent.info.pieces[(20 * piece_idx)..(20 * (1 + piece_idx))];
+        let expected_hash = self.torrent.piece_hashes[piece_idx];
 
         if calculated_hash != expected_hash {
             return Err(anyhow::anyhow!(
