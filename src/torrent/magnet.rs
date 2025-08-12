@@ -84,8 +84,8 @@ impl TryFrom<Magnet> for Torrent {
             tracker_url: magnet.tracker_url,
             _created_by: None,
             info_hash: info_hash.as_slice().try_into()?,
-            file_size: u32::MAX as usize,
-            piece_len: u32::MAX as usize,
+            file_size: 1,
+            piece_len: 1,
             piece_hashes: vec![],
         })
     }
