@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt::Display, net::Ipv4Addr};
+use std::{collections::HashMap, fmt::Display, io::Write, net::Ipv4Addr};
 
 use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
@@ -126,23 +126,23 @@ impl Client {
     }
 
     pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
-        if let Err(e) = smol::fs::remove_file(output_path).await {
+        if let Err(e) = std::fs::remove_file(output_path) {
             eprintln!("Failed to delete file {output_path} with error: {e}")
         }
         self.find_peers().await?;
         // TODO download pieces into separate files and then merge them?
         for piece_idx in 0..self.torrent.num_pieces() {
             eprintln!(
-                "Downloading Piece {piece_idx}/{}",
+                "Downloading Piece {}/{}",
+                piece_idx + 1,
                 self.torrent.num_pieces()
             );
             let piece_data = self.download_piece(piece_idx).await?;
-            let mut file = smol::fs::OpenOptions::new()
+            let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(output_path)
-                .await?;
-            file.write_all(&piece_data).await?;
+                .open(output_path)?;
+            file.write_all(&piece_data)?;
         }
         let actual_file_size = smol::fs::metadata(output_path)
             .await

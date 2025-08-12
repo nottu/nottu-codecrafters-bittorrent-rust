@@ -4,7 +4,7 @@ use anyhow::bail;
 #[derive(Debug)]
 pub struct Magnet {
     pub info_hash: String,
-    pub download_name: String,
+    pub _download_name: String,
     pub tracker_url: String,
 }
 
@@ -66,7 +66,7 @@ impl Magnet {
 
         Ok(Magnet {
             info_hash,
-            download_name: download_name_opt.unwrap(),
+            _download_name: download_name_opt.unwrap(),
             tracker_url: tracker_url_opt.unwrap(),
         })
     }
