@@ -126,7 +126,9 @@ impl Client {
     }
 
     pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
-        smol::fs::remove_file(output_path).await?;
+        if let Err(e) = smol::fs::remove_file(output_path).await {
+            eprintln!("Failed to delete file {output_path} with error: {e}")
+        }
         // TODO download pieces into separate files and then merge them?
         for piece_idx in 0..self.torrent.num_pieces() {
             let piece_data = self.download_piece(piece_idx).await?;
