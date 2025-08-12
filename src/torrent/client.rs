@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
-use smol::{io::AsyncWriteExt, stream::StreamExt};
+use smol::stream::StreamExt;
 
 use crate::torrent::{
     PIECE_BLOCK_LEN,

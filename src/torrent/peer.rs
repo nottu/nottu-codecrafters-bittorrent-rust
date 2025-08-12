@@ -6,9 +6,6 @@ use smol::io::{AsyncReadExt, AsyncWriteExt};
 #[allow(dead_code)]
 pub struct PeerConnection {
     pub id: String,
-    ip_addr: String,
-    info_hash: Vec<u8>,
-    client_id: Vec<u8>,
     connection: smol::net::TcpStream,
     chocked: bool,
     interested: bool,
@@ -31,9 +28,6 @@ impl PeerConnection {
         }
         let s = Self {
             id: hex::encode(&response.peer_id),
-            ip_addr: peer.to_owned(),
-            info_hash: info_hash.to_vec(),
-            client_id: client_id.to_vec(),
             connection,
             chocked: true,
             interested: false,
@@ -55,18 +49,9 @@ impl PeerConnection {
     }
 
     async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
-        match self.connection.write_all(&message.into_bytes()).await {
-            Ok(_) => Ok(()),
-            Err(err) => {
-                let new_self =
-                    Self::try_connection(&self.ip_addr, &self.info_hash, &self.client_id).await?;
-                self.id = new_self.id;
-                self.chocked = true;
-                self.interested = false;
-                self.connection = new_self.connection;
-                bail!("Sleeping for one second due to error: {err}")
-            }
-        }
+        let bytes = message.into_bytes();
+        self.connection.write_all(&bytes).await?;
+        Ok(())
     }
 
     async fn read_message(&mut self) -> Result<PeerMessage> {
@@ -197,7 +182,7 @@ impl HandshakeMessage {
     const PSTR_LEN: u8 = 19;
     const PSTR: &'static [u8] = b"BitTorrent protocol";
     pub const HANDSHAKE_TOTAL_LEN: usize = 1 + Self::PSTR_LEN as usize + 8 + 20 + 20; // 68 bytes
-    const RESERVED_BYTES: [u8; 8] = [0u8; 8];
+    const RESERVED_BYTES_EXTENSION: [u8; 8] = [0, 0, 0, 0, 0, 16, 0, 0];
 
     /// Creates a new HandshakeMessage.
     /// The `hash` and `peer_id` should each be 20 bytes long.
@@ -218,7 +203,7 @@ impl HandshakeMessage {
         buf.extend_from_slice(Self::PSTR);
 
         // reserved bytes
-        buf.extend_from_slice(&Self::RESERVED_BYTES);
+        buf.extend_from_slice(&Self::RESERVED_BYTES_EXTENSION);
 
         // info_hash (20-byte SHA1 hash of the torrent's info dictionary)
         buf.extend_from_slice(&self.hash);
@@ -271,7 +256,7 @@ impl HandshakeMessage {
         }
 
         // 3. Read reserved bytes
-        if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES {
+        if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES_EXTENSION {
             // TODO: log as warning
             eprintln!(
                 "Reserved bytes have non zero values {:?}",

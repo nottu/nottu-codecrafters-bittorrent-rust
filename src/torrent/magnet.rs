@@ -1,5 +1,9 @@
+use std::u32;
+
 use anyhow::Result;
 use anyhow::bail;
+
+use crate::torrent::Torrent;
 
 #[derive(Debug)]
 pub struct Magnet {
@@ -68,6 +72,21 @@ impl Magnet {
             info_hash,
             _download_name: download_name_opt.unwrap(),
             tracker_url: tracker_url_opt.unwrap(),
+        })
+    }
+}
+
+impl TryFrom<Magnet> for Torrent {
+    type Error = anyhow::Error;
+    fn try_from(magnet: Magnet) -> Result<Self> {
+        let info_hash = hex::decode(magnet.info_hash)?;
+        Ok(Self {
+            tracker_url: magnet.tracker_url,
+            _created_by: None,
+            info_hash: info_hash.as_slice().try_into()?,
+            file_size: u32::MAX as usize,
+            piece_len: u32::MAX as usize,
+            piece_hashes: vec![],
         })
     }
 }

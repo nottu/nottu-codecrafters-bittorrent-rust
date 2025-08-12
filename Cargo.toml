@@ -1,6 +1,6 @@
 [package]
 name = "codecrafters-bittorrent"
-version = "0.2.1"
+version = "0.2.2"
 authors = ["Javier Peralta <nottu1990@gmail.com>"]
 edition = "2024"
 

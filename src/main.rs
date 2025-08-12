@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, env};
 
-use anyhow::{Ok, Result};
+use anyhow::{Ok, Result, bail};
 
 use crate::torrent::{Magnet, Torrent};
 
@@ -65,6 +65,7 @@ fn main() -> Result<()> {
         "download_piece" => download_piece(&args[4], &args[3], args[5].parse::<usize>()?),
         "download" => download(&args[4], &args[3]),
         "magnet_parse" => magnet_parse(&args[2]),
+        "magnet_handshake" => magnet_handshake(&args[2]),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),
     }
 }
@@ -117,4 +118,18 @@ fn magnet_parse(magnet_link: &str) -> Result<()> {
         magnet.tracker_url, magnet.info_hash
     );
     Ok(())
+}
+
+fn magnet_handshake(magnet_link: &str) -> Result<()> {
+    let torrent: Torrent = Magnet::new(magnet_link)?.try_into()?;
+    smol::block_on(async {
+        let client = torrent::Client::new(torrent);
+        let peer_list = client.list_peers().await?;
+        if peer_list.is_empty() {
+            bail!("No peers")
+        }
+        let peer_id = client.handshake(&peer_list[0]).await?;
+        println!("Peer ID: {peer_id}");
+        Ok(())
+    })
 }
