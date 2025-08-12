@@ -1,6 +1,10 @@
-use std::{collections::HashMap, fmt::Display, net::Ipv4Addr};
+use std::{
+    collections::{HashMap, VecDeque},
+    fmt::Display,
+    net::Ipv4Addr,
+};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
@@ -41,7 +45,7 @@ impl Client {
             // TODO: properly set uploaded and downloaded
             uploaded: 0,
             downloaded: 0,
-            left: self.torrent.info_len,
+            left: self.torrent.file_size,
             compact: 1,
         };
         let url: reqwest::Url = {
@@ -119,6 +123,7 @@ impl Client {
 
     pub async fn download_piece(&mut self, piece_idx: usize) -> Result<Vec<u8>> {
         let num_pieces = self.torrent.num_pieces();
+        let piece_len = self.torrent.file_size - piece_idx * self.torrent.piece_len;
         if piece_idx >= num_pieces {
             return Err(anyhow::anyhow!(
                 "piece_idx out of bounds, requested: {piece_idx}, num pieces: {num_pieces}"
@@ -130,7 +135,7 @@ impl Client {
         );
 
         let mut current_offset = 0;
-        let mut bytes_remaining = self.torrent.piece_len;
+        let mut bytes_remaining = piece_len;
 
         let mut block_requests = std::iter::from_fn(move || {
             if bytes_remaining == 0 {
@@ -152,6 +157,13 @@ impl Client {
             self.find_peers().await?;
         }
 
+        eprintln!(
+            "downloading {} pieces, size: {}",
+            piece_len / PIECE_BLOCK_LEN,
+            piece_len
+        );
+        let mut downloaded_cnt = 0;
+        // let mut block_requests = block_requests.skip(11);
         let mut queued_requests = FuturesUnordered::new();
         for connetion in self.peers.values_mut() {
             let Some(request) = block_requests.next() else {
@@ -160,13 +172,25 @@ impl Client {
             queued_requests.push(connetion.get_block(request));
         }
 
-        let mut output = vec![0; self.torrent.piece_len];
+        let mut output = vec![0; piece_len];
+        let mut pieces_to_retry = VecDeque::new();
         while let Some(maybe_piece) = queued_requests.next().await {
-            let Ok(piece_data) = maybe_piece else {
-                bail!("failed to retrieve piece with {}", maybe_piece.unwrap_err())
+            let Ok((peer, piece_data)) = maybe_piece else {
+                let (err, original_request, _peer) = maybe_piece.unwrap_err();
+                eprintln!("failed to retrieve piece {original_request:?} with {err}");
+                eprintln!("retry?");
+                pieces_to_retry.push_back(original_request);
+                continue;
             };
+            downloaded_cnt += 1;
+            eprintln!("dowloaded {downloaded_cnt} pieces");
             output[piece_data.offset..piece_data.offset + piece_data.data.len()]
                 .copy_from_slice(&piece_data.data);
+            if let Some(next_block) = block_requests.next() {
+                queued_requests.push(peer.get_block(next_block));
+            } else if let Some(next_block) = pieces_to_retry.pop_front() {
+                queued_requests.push(peer.get_block(next_block));
+            };
         }
 
         let mut hasher = sha1::Sha1::new();

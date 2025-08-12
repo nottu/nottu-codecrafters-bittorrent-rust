@@ -1,6 +1,6 @@
-use std::usize;
+use std::{collections::HashSet, usize};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bytes::BufMut;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -8,6 +8,9 @@ use smol::io::{AsyncReadExt, AsyncWriteExt};
 #[allow(dead_code)]
 pub struct PeerConnection {
     pub id: String,
+    ip_addr: String,
+    info_hash: Vec<u8>,
+    client_id: Vec<u8>,
     connection: smol::net::TcpStream,
     chocked: bool,
     interested: bool,
@@ -30,6 +33,9 @@ impl PeerConnection {
         }
         let mut s = Self {
             id: hex::encode(&response.peer_id),
+            ip_addr: peer.to_owned(),
+            info_hash: info_hash.to_vec(),
+            client_id: client_id.to_vec(),
             connection,
             chocked: true,
             interested: false,
@@ -47,23 +53,36 @@ impl PeerConnection {
     }
 
     async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
-        Ok(self.connection.write_all(&message.into_bytes()).await?)
+        match self.connection.write_all(&message.into_bytes()).await {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                let new_self =
+                    Self::try_connection(&self.ip_addr, &self.info_hash, &self.client_id).await?;
+                self.id = new_self.id;
+                self.chocked = true;
+                self.interested = false;
+                self.connection = new_self.connection;
+                bail!("Sleeping for one second due to error: {err}")
+            }
+        }
     }
 
     async fn read_message(&mut self) -> Result<PeerMessage> {
         // read message header (size, and type)
+        eprintln!("reading response");
         let mut buf = [0; 5];
-        self.connection.read(&mut buf).await?;
+        self.connection.read_exact(&mut buf).await?;
         let message_len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
         let message_type = buf[4];
 
         eprintln!("message_len: {message_len}, message_type: {message_type}");
         // aleready read 5 bytes, payload size is remaning bytes.
-        let payload_size = (message_len - 1) as usize;
+        let payload_size = (message_len.saturating_sub(1)) as usize;
         let mut payload_buf = vec![0; payload_size];
         self.connection.read_exact(&mut payload_buf).await?;
 
         match message_type {
+            0 => Ok(PeerMessage::Choke),
             1 => Ok(PeerMessage::Unchoke),
             2 => Ok(PeerMessage::Interested),
             5 => Ok(PeerMessage::Bitfield(payload_buf)),
@@ -108,42 +127,86 @@ impl PeerConnection {
         (byte & mask) != 0
     }
 
-    pub async fn get_block(&mut self, block_request: BlockRequest) -> Result<Piece> {
+    pub async fn get_block(
+        &mut self,
+        block_request: BlockRequest,
+    ) -> Result<(&mut Self, Piece), (String, BlockRequest, &mut Self)> {
         if !self.has_piece(block_request.index) {
-            bail!(
-                "Peer {} doesn't have piece {}",
-                self.id,
-                block_request.index
-            );
+            return Err((
+                format!(
+                    "Peer {} doesn't have piece {}",
+                    self.id, block_request.index
+                ),
+                block_request,
+                self,
+            ));
         }
 
-        if !self.interested {
-            eprint!("Letting peer {} know we're interested", self.id);
+        if !self.interested || self.chocked {
+            eprintln!("Letting peer {} know we're interested", self.id);
 
-            self.write_message(PeerMessage::Interested)
-                .await
-                .context("Failed to send Interested message")?;
+            // Send Interested message
+            if let Err(internal) = self.write_message(PeerMessage::Interested).await {
+                return Err((
+                    format!("Failed to send interested message with {internal}"),
+                    block_request,
+                    self,
+                ));
+            }
 
-            eprint!("Waiting for unchoke signal");
+            eprintln!("Waiting for unchoke signal");
 
-            let response = self.read_message().await?;
+            // Read response message
+            let response = match self.read_message().await {
+                Ok(msg) => msg,
+                Err(internal) => {
+                    return Err((format!("{internal}"), block_request, self));
+                }
+            };
+
             match response {
                 PeerMessage::Unchoke => {
                     self.chocked = false;
                     self.interested = true;
                 }
-                _ => bail!("Expected unchoke message, got {:?}", response),
+                _ => {
+                    return Err((
+                        format!("Expected unchoke message, got {:?}", response),
+                        block_request,
+                        self,
+                    ));
+                }
             }
         }
 
         if self.chocked {
-            bail!("Still chocked! Now what?")
+            return Err((format!("Still choked! Now what?"), block_request, self));
         }
 
-        self.write_message(PeerMessage::Request(block_request))
-            .await?;
+        eprintln!("requesting piece {block_request:?}");
+        // BlockRequest is a Copy type, so passing it here creates a copy.
+        // The original `block_request` remains available for error returns.
+        if let Err(internal) = self
+            .write_message(PeerMessage::Request(block_request))
+            .await
+        {
+            return Err((
+                format!("Failed to send request message with {internal}"),
+                block_request,
+                self,
+            ));
+        }
 
-        let response = self.read_message().await?;
+        let response = match self.read_message().await {
+            Ok(msg) => msg,
+            Err(internal) => {
+                return Err((
+                    format!("Failed to read response message: {internal}"),
+                    block_request,
+                    self,
+                ));
+            }
+        };
 
         // check it's the same piece we requested.
         match response {
@@ -152,17 +215,35 @@ impl PeerConnection {
                     || piece_data.offset != block_request.offset
                     || piece_data.data.len() != block_request.length
                 {
-                    bail!(
-                        "recieved a different piece than requested. Expected {block_request:?}\nGot: index: {}, offset: {}, length: {}",
-                        piece_data.index,
-                        piece_data.offset,
-                        piece_data.data.len()
-                    );
+                    return Err((
+                        format!(
+                            "recieved a different piece than requested. Expected {block_request:?}\nGot: index: {}, offset: {}, length: {}",
+                            piece_data.index,
+                            piece_data.offset,
+                            piece_data.data.len()
+                        ),
+                        block_request,
+                        self,
+                    ));
                 } else {
-                    Ok(piece_data)
+                    Ok((self, piece_data))
                 }
             }
-            _ => bail!("expected a Piece got something else"),
+            PeerMessage::Choke => {
+                self.chocked = true;
+                return Err((
+                    format!("Got choked after request, sleeping for 1 second before retrying"),
+                    block_request,
+                    self,
+                ));
+            }
+            _ => {
+                return Err((
+                    format!("Expected a Piece message after request, got {:?}", response),
+                    block_request,
+                    self,
+                ));
+            }
         }
     }
 }
@@ -289,6 +370,7 @@ impl HandshakeMessage {
 
 #[derive(Debug)]
 enum PeerMessage {
+    Choke,                 // 0
     Unchoke,               // 1
     Interested,            // 2
     Bitfield(Vec<u8>),     // 5
@@ -297,10 +379,12 @@ enum PeerMessage {
 }
 
 impl PeerMessage {
+    const CHOKE_MESSAGE: [u8; 5] = [0, 0, 0, 1, 0];
     const UNCHOKE_MESSAGE: [u8; 5] = [0, 0, 0, 1, 1];
     const INTERESTED_MESSAGE: [u8; 5] = [0, 0, 0, 1, 2];
     fn into_bytes(self) -> Vec<u8> {
         match self {
+            Self::Choke => Vec::from(Self::CHOKE_MESSAGE),
             Self::Unchoke => Vec::from(Self::UNCHOKE_MESSAGE),
             Self::Interested => Vec::from(Self::INTERESTED_MESSAGE),
             Self::Bitfield(v) => {
@@ -374,4 +458,8 @@ pub struct Piece {
     pub index: usize,
     pub offset: usize,
     pub data: Vec<u8>,
+}
+
+pub struct PeerPool {
+    peers: HashSet<PeerConnection>,
 }

@@ -43,7 +43,9 @@ pub struct Torrent {
     pub tracker_url: String,
     pub _created_by: Option<String>,
     pub info_hash: [u8; 20],
-    pub info_len: usize,
+    //in multi file torrent this is dictionary files
+    // For the purposes of the other keys, the multi-file case is treated as only having a single file by concatenating the files in the order they appear in the files list. The files list is the value files maps to, and is a list of dictionaries containing the following keys:
+    pub file_size: usize,
     pub piece_len: usize,
     pub piece_hashes: Vec<[u8; 20]>,
 }
@@ -71,7 +73,7 @@ impl Torrent {
             tracker_url: torrent.announce,
             _created_by: torrent.created_by,
             info_hash,
-            info_len: torrent.info.length,
+            file_size: torrent.info.length,
             piece_len: torrent.info.piece_length,
             piece_hashes,
         }))
@@ -80,7 +82,7 @@ impl Torrent {
         format!(
             "Tracker URL: {}\nLength: {}\nInfo Hash: {}\nPiece Length: {},\nPiece Hashes:\n{}",
             self.tracker_url,
-            self.info_len,
+            self.file_size,
             self.info_hash(),
             self.piece_len,
             self.piece_hashes().join("\n")
