@@ -60,41 +60,51 @@ fn main() -> Result<()> {
             println!("{}", torrent.info());
             Ok(())
         }
-        "peers" => Ok(smol::block_on(async {
-            let torrent = Torrent::try_new_from_file(&args[2])?;
-            let client = torrent::Client::new(torrent);
-            for peer in client.list_peers().await? {
-                println!("{peer}");
-            }
-            Ok(())
-        })?),
-        "handshake" => Ok(smol::block_on(async {
-            let torrent = Torrent::try_new_from_file(&args[2])?;
-            let client = torrent::Client::new(torrent);
-            let peer_id = client.handshake(&args[3]).await?;
-            println!("Peer ID: {peer_id}");
-            Ok(())
-        })?),
-        "download_piece" => Ok(smol::block_on(async {
-            let output_path = &args[3];
-            let piece_index = args[5].parse::<usize>()?;
-
-            let torrent = Torrent::try_new_from_file(&args[4])?;
-            let mut client = torrent::Client::new(torrent);
-
-            let data = client.download_piece(piece_index).await?;
-            std::fs::write(output_path, &data)?;
-            Ok(())
-        })?),
-        "download" => Ok(smol::block_on(async {
-            let output_path = &args[3];
-
-            let torrent = Torrent::try_new_from_file(&args[4])?;
-            let mut client = torrent::Client::new(torrent);
-
-            client.download_file(output_path).await?;
-            Ok(())
-        })?),
+        "peers" => peers(&args[2]),
+        "handshake" => handshake(&args[2], &args[3]),
+        "download_piece" => download_piece(&args[4], &args[3], args[5].parse::<usize>()?),
+        "download" => download(&args[4], &args[3]),
         _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),
     }
+}
+
+fn peers(file_path: &str) -> Result<()> {
+    smol::block_on(async {
+        let torrent = Torrent::try_new_from_file(file_path)?;
+        let client = torrent::Client::new(torrent);
+        for peer in client.list_peers().await? {
+            println!("{peer}");
+        }
+        Ok(())
+    })
+}
+
+fn handshake(file_path: &str, peer_addr: &str) -> Result<()> {
+    smol::block_on(async {
+        let torrent = Torrent::try_new_from_file(file_path)?;
+        let client = torrent::Client::new(torrent);
+        let peer_id = client.handshake(peer_addr).await?;
+        println!("Peer ID: {peer_id}");
+        Ok(())
+    })
+}
+
+fn download_piece(file_path: &str, output_path: &str, piece_idx: usize) -> Result<()> {
+    smol::block_on(async {
+        let torrent = Torrent::try_new_from_file(file_path)?;
+        let mut client = torrent::Client::new(torrent);
+
+        let data = client.download_piece(piece_idx).await?;
+        std::fs::write(output_path, &data)?;
+        Ok(())
+    })
+}
+
+fn download(file_path: &str, output_path: &str) -> Result<()> {
+    smol::block_on(async {
+        let torrent = Torrent::try_new_from_file(file_path)?;
+        let mut client = torrent::Client::new(torrent);
+        client.download_file(output_path).await?;
+        Ok(())
+    })
 }
