@@ -46,7 +46,14 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
 }
 
 fn main() -> Result<()> {
-    env_logger::init();
+    env_logger::builder()
+        .format_source_path(false)
+        .format_file(true)
+        .format_target(false)
+        .format_timestamp(None)
+        .format_line_number(true)
+        .init();
+
     let args: Vec<String> = env::args().collect();
     let command = &args[1];
 
