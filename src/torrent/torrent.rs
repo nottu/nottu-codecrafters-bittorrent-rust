@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read};
+use std::{fs::File, io::Read, path::PathBuf};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub struct Torrent {
 }
 
 impl Torrent {
-    pub fn try_new_from_file(file_path: &str) -> Result<Self> {
+    pub fn try_new_from_file(file_path: &PathBuf) -> Result<Self> {
         let mut torrent_file = File::open(file_path)?;
 
         let mut buf = Vec::new();

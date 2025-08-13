@@ -455,3 +455,18 @@ impl Display for Piece {
         )
     }
 }
+
+// type PeerRequestResult = Result<(String, Piece), PeerError>;
+
+// enum PeerError {
+//     Chocked,
+//     ForceClosed,
+// }
+
+// pub struct PeerPool {
+//     peer_map: std::collections::HashMap<String, PeerConnection>,
+//     queued_requests: futures::stream::FuturesUnordered<
+//         Box<dyn std::future::Future<Output = PeerRequestResult> + Send>,
+//     >,
+//     available_peers: HashSet<String>,
+// }

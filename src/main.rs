@@ -1,10 +1,126 @@
-use std::{collections::BTreeMap, env};
-
 use anyhow::{Ok, Result, bail};
+use clap::{Parser, Subcommand};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::torrent::{Magnet, Torrent};
 
 mod torrent;
+
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+#[clap(rename_all = "snake_case")]
+enum Command {
+    Decode {
+        value: String,
+    },
+    Info {
+        torrent: PathBuf,
+    },
+    Peers {
+        torrent: PathBuf,
+    },
+    Handshake {
+        torrent: PathBuf,
+        peer: String,
+    },
+    DownloadPiece {
+        #[arg(short)]
+        output: PathBuf,
+        torrent: PathBuf,
+        piece: usize,
+    },
+    Download {
+        #[arg(short)]
+        output: PathBuf,
+        torrent: PathBuf,
+    },
+    MagnetParse {
+        magnet: String,
+    },
+    MagnetHandshake {
+        magnet: String,
+    },
+}
+
+fn main() -> Result<()> {
+    env_logger::builder()
+        .format_source_path(false)
+        .format_file(true)
+        .format_target(false)
+        .format_timestamp(None)
+        .format_line_number(true)
+        .init();
+    let args = Args::parse();
+
+    match args.command {
+        Command::Decode { value } => {
+            let decoded_value = decode_to_string(serde_bencode::from_str(&value)?)?;
+            println!("{}", decoded_value);
+        }
+        Command::Info { torrent } => {
+            let torrent = Torrent::try_new_from_file(&torrent)?;
+            println!("{}", torrent.info());
+        }
+        Command::Peers { torrent } => smol::block_on(async {
+            let torrent = Torrent::try_new_from_file(&torrent)?;
+            let client = torrent::Client::new(torrent);
+            for peer in client.list_peers().await?.0 {
+                println!("{peer}");
+            }
+            Ok(())
+        })?,
+        Command::Handshake { torrent, peer } => smol::block_on(async {
+            let torrent = Torrent::try_new_from_file(&torrent)?;
+            let client = torrent::Client::new(torrent);
+            let peer_id = client.handshake(&peer).await?;
+            println!("Peer ID: {peer_id}");
+            Ok(())
+        })?,
+        Command::DownloadPiece {
+            output,
+            torrent,
+            piece,
+        } => smol::block_on(async {
+            let torrent = Torrent::try_new_from_file(&torrent)?;
+            let mut client = torrent::Client::new(torrent);
+
+            let data = client.download_piece(piece).await?;
+            std::fs::write(&output, &data)?;
+            Ok(())
+        })?,
+        Command::Download { output, torrent } => smol::block_on(async {
+            let torrent = Torrent::try_new_from_file(&torrent)?;
+            let mut client = torrent::Client::new(torrent);
+            client.download_file(&output).await?;
+            Ok(())
+        })?,
+        Command::MagnetParse { magnet } => {
+            let magnet = Magnet::new(&magnet)?;
+            println!(
+                "Tracker URL: {}\nInfo Hash: {}",
+                magnet.tracker_url, magnet.info_hash
+            );
+        }
+        Command::MagnetHandshake { magnet } => smol::block_on(async {
+            let torrent: Torrent = Magnet::new(&magnet)?.try_into()?;
+            let client = torrent::Client::new(torrent);
+            let peer_list = client.list_peers().await?;
+            if peer_list.0.is_empty() {
+                bail!("No peers")
+            }
+            let peer_id = client.handshake(&peer_list.0[0].to_string()).await?;
+            println!("Peer ID: {peer_id}");
+            Ok(())
+        })?,
+    };
+    Ok(())
+}
 
 pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<String> {
     Ok(match encoded_value {
@@ -42,102 +158,5 @@ pub fn decode_to_string(encoded_value: serde_bencode::value::Value) -> Result<St
                 .join(",");
             format!("{{{key_vals}}}")
         }
-    })
-}
-
-fn main() -> Result<()> {
-    env_logger::builder()
-        .format_source_path(false)
-        .format_file(true)
-        .format_target(false)
-        .format_timestamp(None)
-        .format_line_number(true)
-        .init();
-
-    let args: Vec<String> = env::args().collect();
-    let command = &args[1];
-
-    match command.as_str() {
-        "decode" => {
-            let decoded_value = decode_to_string(serde_bencode::from_str(&args[2])?)?;
-            println!("{}", decoded_value);
-            Ok(())
-        }
-        "info" => {
-            let torrent = Torrent::try_new_from_file(&args[2])?;
-            println!("{}", torrent.info());
-            Ok(())
-        }
-        "peers" => peers(&args[2]),
-        "handshake" => handshake(&args[2], &args[3]),
-        "download_piece" => download_piece(&args[4], &args[3], args[5].parse::<usize>()?),
-        "download" => download(&args[4], &args[3]),
-        "magnet_parse" => magnet_parse(&args[2]),
-        "magnet_handshake" => magnet_handshake(&args[2]),
-        _ => Err(anyhow::anyhow!("unknown command: {}", args[1])),
-    }
-}
-
-fn peers(file_path: &str) -> Result<()> {
-    smol::block_on(async {
-        let torrent = Torrent::try_new_from_file(file_path)?;
-        let client = torrent::Client::new(torrent);
-        for peer in client.list_peers().await?.0 {
-            println!("{peer}");
-        }
-        Ok(())
-    })
-}
-
-fn handshake(file_path: &str, peer_addr: &str) -> Result<()> {
-    smol::block_on(async {
-        let torrent = Torrent::try_new_from_file(file_path)?;
-        let client = torrent::Client::new(torrent);
-        let peer_id = client.handshake(peer_addr).await?;
-        println!("Peer ID: {peer_id}");
-        Ok(())
-    })
-}
-
-fn download_piece(file_path: &str, output_path: &str, piece_idx: usize) -> Result<()> {
-    smol::block_on(async {
-        let torrent = Torrent::try_new_from_file(file_path)?;
-        let mut client = torrent::Client::new(torrent);
-
-        let data = client.download_piece(piece_idx).await?;
-        std::fs::write(output_path, &data)?;
-        Ok(())
-    })
-}
-
-fn download(file_path: &str, output_path: &str) -> Result<()> {
-    smol::block_on(async {
-        let torrent = Torrent::try_new_from_file(file_path)?;
-        let mut client = torrent::Client::new(torrent);
-        client.download_file(output_path).await?;
-        Ok(())
-    })
-}
-
-fn magnet_parse(magnet_link: &str) -> Result<()> {
-    let magnet = Magnet::new(magnet_link)?;
-    println!(
-        "Tracker URL: {}\nInfo Hash: {}",
-        magnet.tracker_url, magnet.info_hash
-    );
-    Ok(())
-}
-
-fn magnet_handshake(magnet_link: &str) -> Result<()> {
-    let torrent: Torrent = Magnet::new(magnet_link)?.try_into()?;
-    smol::block_on(async {
-        let client = torrent::Client::new(torrent);
-        let peer_list = client.list_peers().await?;
-        if peer_list.0.is_empty() {
-            bail!("No peers")
-        }
-        let peer_id = client.handshake(&peer_list.0[0].to_string()).await?;
-        println!("Peer ID: {peer_id}");
-        Ok(())
     })
 }

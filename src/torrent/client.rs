@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Write};
+use std::{collections::HashMap, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
@@ -104,17 +104,9 @@ impl Client {
         Ok(peer_connection.id)
     }
 
-    fn get_piece_len(&self, piece_idx: usize) -> usize {
-        if piece_idx == self.torrent.num_pieces() - 1 {
-            self.torrent.file_size - piece_idx * self.torrent.piece_len
-        } else {
-            self.torrent.piece_len
-        }
-    }
-
-    pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
+    pub async fn download_file(&mut self, output_path: &PathBuf) -> Result<()> {
         if let Err(e) = std::fs::remove_file(output_path) {
-            log::warn!("Failed to delete file {output_path} with error: {e}")
+            log::warn!("Failed to delete file {:?} with error: {e}", output_path)
         }
         self.find_peers().await?;
         // TODO download pieces into separate files and then merge them?
@@ -221,6 +213,14 @@ impl Client {
         log::debug!("Hashes match, piece {piece_idx} downloaded!");
 
         Ok(output)
+    }
+
+    fn get_piece_len(&self, piece_idx: usize) -> usize {
+        if piece_idx == self.torrent.num_pieces() - 1 {
+            self.torrent.file_size - piece_idx * self.torrent.piece_len
+        } else {
+            self.torrent.piece_len
+        }
     }
 }
 
