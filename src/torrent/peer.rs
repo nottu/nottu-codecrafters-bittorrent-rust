@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use anyhow::{Context, Result, bail};
 use bytes::BufMut;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
@@ -129,7 +131,7 @@ impl PeerConnection {
         let message_len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
         let message_type = buf[4];
 
-        eprintln!("message_len: {message_len}, message_type: {message_type}");
+        log::debug!("message_len: {message_len}, message_type: {message_type}");
         // aleready read 5 bytes, payload size is remaning bytes.
         let payload_size = (message_len.saturating_sub(1)) as usize;
         let mut payload_buf = vec![0; payload_size];
@@ -140,7 +142,7 @@ impl PeerConnection {
             1 => Ok(PeerMessage::Unchoke),
             2 => Ok(PeerMessage::Interested),
             5 => Ok(PeerMessage::Bitfield(payload_buf)),
-            6 => Ok(PeerMessage::Request(BlockRequest::from_bytes(
+            6 => Ok(PeerMessage::Request(PieceRequest::from_bytes(
                 &payload_buf,
             )?)),
             7 => {
@@ -178,7 +180,7 @@ impl PeerConnection {
         (bitfield & mask) != 0
     }
 
-    pub async fn get_block(&mut self, block_request: BlockRequest) -> Result<(&mut Self, Piece)> {
+    pub async fn get_block(&mut self, block_request: PieceRequest) -> Result<(&mut Self, Piece)> {
         // TODO move elsewhere?
         if self.pieces.is_empty() {
             self.get_available_pieces().await?;
@@ -192,14 +194,14 @@ impl PeerConnection {
         }
 
         if !self.interested {
-            eprintln!("Letting peer {} know we're interested", self.id);
+            log::debug!("[{}]: Sending interested message.", self.id);
 
             // Send Interested message
             if let Err(internal) = self.write_message(PeerMessage::Interested).await {
                 bail!(format!("Failed to send interested message with {internal}"))
             }
 
-            eprintln!("Waiting for unchoke signal");
+            log::debug!("[{}]: Waiting for unchoke signal.", self.id);
 
             // Read response message
             let response = self.read_message().await?;
@@ -210,12 +212,16 @@ impl PeerConnection {
                     self.interested = true;
                 }
                 _ => {
-                    bail!("Expected unchoke message, got {:?}", response)
+                    bail!(
+                        "[{}]: Expected unchoke message, got {:?}",
+                        self.id,
+                        response
+                    )
                 }
             }
         }
 
-        eprintln!("requesting piece {block_request:?}");
+        log::info!("[{}]: Requesting {block_request:?}", &self.id);
         // BlockRequest is a Copy type, so passing it here creates a copy.
         // The original `block_request` remains available for error returns.
         self.write_message(PeerMessage::Request(block_request))
@@ -229,7 +235,10 @@ impl PeerConnection {
 
         // check it's the same piece we requested.
         match response {
-            PeerMessage::Piece(piece_data) => Ok((self, piece_data)),
+            PeerMessage::Piece(piece_data) => {
+                log::info!("[{}]: Recieved {piece_data}", self.id);
+                Ok((self, piece_data))
+            }
             PeerMessage::Choke => {
                 self.chocked = true;
                 bail!("Got choked after request")
@@ -325,8 +334,7 @@ impl HandshakeMessage {
 
         // 3. Read reserved bytes
         if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES_EXTENSION {
-            // TODO: log as warning
-            eprintln!(
+            log::warn!(
                 "Reserved bytes have non zero values {:?}",
                 &bytes[cursor..cursor + 8]
             );
@@ -350,7 +358,7 @@ enum PeerMessage {
     Unchoke,               // 1
     Interested,            // 2
     Bitfield(Vec<u8>),     // 5
-    Request(BlockRequest), // 6
+    Request(PieceRequest), // 6
     Piece(Piece),          // 7
 }
 
@@ -395,13 +403,13 @@ impl PeerMessage {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct BlockRequest {
+pub struct PieceRequest {
     pub index: usize,
     pub offset: usize,
     pub length: usize,
 }
 
-impl BlockRequest {
+impl PieceRequest {
     pub const BYTE_SIZE: usize = 12;
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         use anyhow::bail;
@@ -434,4 +442,16 @@ pub struct Piece {
     pub index: usize,
     pub offset: usize,
     pub data: Vec<u8>,
+}
+
+impl Display for Piece {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Piece {{index: {}, offset: {}, data_len: {}}}",
+            self.index,
+            self.offset,
+            self.data.len()
+        )
+    }
 }

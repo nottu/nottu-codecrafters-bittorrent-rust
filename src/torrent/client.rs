@@ -8,7 +8,7 @@ use smol::stream::StreamExt;
 
 use crate::torrent::{
     PIECE_BLOCK_LEN,
-    peer::{BlockRequest, PeerConnection, peers::Peers},
+    peer::{PeerConnection, PieceRequest, peers::Peers},
     torrent::Torrent,
 };
 
@@ -21,7 +21,7 @@ pub struct Client {
 
 impl Client {
     pub fn new(torrent: Torrent) -> Self {
-        let id = "some_random_peer_id1".to_string();
+        let id = "some_random_peer_id2".to_string();
         let client = reqwest::Client::new();
 
         Self {
@@ -33,7 +33,7 @@ impl Client {
     }
 
     pub async fn list_peers(&self) -> Result<Peers> {
-        eprint!("Finding Peers");
+        log::debug!("Finding Peers");
 
         let params = TrackerRequest {
             info_hash: self.torrent.info_hash.clone(),
@@ -51,7 +51,7 @@ impl Client {
             url.set_query(Some(&params));
             url
         };
-        eprintln!("Tracker URL: {url}");
+        log::debug!("Tracker URL: {url}");
         let request = self.client.get(url);
 
         let tracker_response = async_compat::Compat::new(async move {
@@ -82,14 +82,15 @@ impl Client {
         // Impl IntoIter for Peers?
         for address in new_peers.0.into_iter().map(|addr| addr.to_string()) {
             if !self.peers.contains_key(&address) {
-                eprintln!("Found new peer with address: {address}");
-                eprintln!("Attempting connection");
+                log::debug!("Found new peer with address: {address}");
+                log::debug!("Attempting connection");
                 let connection = PeerConnection::try_connection(
                     &address,
                     &self.torrent.info_hash,
                     self.id.as_bytes(),
                 )
                 .await?;
+                log::debug!("Connected to peer {address}, peer_id: {}", connection.id);
                 self.peers.insert(address, connection);
             }
         }
@@ -113,16 +114,11 @@ impl Client {
 
     pub async fn download_file(&mut self, output_path: &str) -> Result<()> {
         if let Err(e) = std::fs::remove_file(output_path) {
-            eprintln!("Failed to delete file {output_path} with error: {e}")
+            log::warn!("Failed to delete file {output_path} with error: {e}")
         }
         self.find_peers().await?;
         // TODO download pieces into separate files and then merge them?
         for piece_idx in 0..self.torrent.num_pieces() {
-            eprintln!(
-                "Downloading Piece {}/{}",
-                piece_idx + 1,
-                self.torrent.num_pieces()
-            );
             let piece_data = self.download_piece(piece_idx).await?;
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -142,7 +138,7 @@ impl Client {
                 actual_file_size
             );
         }
-        eprintln!("File download completed.");
+        log::info!("File download completed.");
         Ok(())
     }
 
@@ -154,8 +150,9 @@ impl Client {
                 "piece_idx out of bounds, requested: {piece_idx}, num pieces: {num_pieces}"
             ));
         }
-        eprintln!(
-            "Downloading piece: {piece_idx} with hash {} and len {piece_len}",
+        log::debug!(
+            "Downloading piece: {} with hash {} and len {piece_len}",
+            piece_idx + 1,
             self.torrent.piece_hashes()[piece_idx]
         );
 
@@ -167,7 +164,7 @@ impl Client {
                 None
             } else {
                 let block_len = PIECE_BLOCK_LEN.min(bytes_remaining);
-                let request = BlockRequest {
+                let request = PieceRequest {
                     index: piece_idx,
                     offset: current_offset,
                     length: block_len,
@@ -193,13 +190,14 @@ impl Client {
         }
 
         let mut output = vec![0; piece_len];
+        let num_blocks = (piece_len + PIECE_BLOCK_LEN / 2) / PIECE_BLOCK_LEN;
         while let Some(maybe_piece) = queued_requests.next().await {
             let Ok((peer, piece_data)) = maybe_piece else {
                 let err = maybe_piece.unwrap_err();
-                bail!("failed to retrieve block with {err}");
+                bail!("Failed to retrieve block with {err}");
             };
             downloaded_cnt += 1;
-            eprintln!("blocks dowloaded {downloaded_cnt}");
+            log::debug!("Blocks Downloaded: [{downloaded_cnt}/{num_blocks}]");
             output[piece_data.offset..piece_data.offset + piece_data.data.len()]
                 .copy_from_slice(&piece_data.data);
             if let Some(next_block) = block_requests.next() {
@@ -220,7 +218,8 @@ impl Client {
                 calculated_hash
             );
         }
-        eprintln!("Hashes match, piece {piece_idx} downloaded!");
+        log::debug!("Hashes match, piece {piece_idx} downloaded!");
+
         Ok(output)
     }
 }
