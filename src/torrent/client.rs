@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fmt::Display, io::Write, net::Ipv4Addr};
+use std::{
+    collections::HashMap,
+    io::Write,
+    net::{Ipv4Addr, SocketAddrV4},
+};
 
 use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
@@ -32,10 +36,10 @@ impl Client {
         }
     }
 
-    pub async fn list_peers(&self) -> Result<Vec<String>> {
+    pub async fn list_peers(&self) -> Result<Vec<SocketAddrV4>> {
         eprint!("Finding Peers");
 
-        let params = TrackerParams {
+        let params = TrackerRequest {
             peer_id: self.id.clone(),
             port: 6881,
             // TODO: properly set uploaded and downloaded
@@ -79,14 +83,16 @@ impl Client {
         Ok(tracker_response
             .peers
             .chunks(6)
-            .map(AddressAndPort::try_from)
-            .filter_map(|try_address| {
-                if let Ok(address) = try_address {
-                    Some(address.into())
-                } else {
-                    eprintln!("failed to parse address: {}", try_address.unwrap_err());
-                    None
-                }
+            .map(|address_port| {
+                SocketAddrV4::new(
+                    Ipv4Addr::new(
+                        address_port[0],
+                        address_port[1],
+                        address_port[2],
+                        address_port[3],
+                    ),
+                    u16::from_be_bytes([address_port[4], address_port[5]]),
+                )
             })
             .collect())
     }
@@ -94,7 +100,7 @@ impl Client {
     pub async fn find_peers(&mut self) -> Result<()> {
         let new_peers = self.list_peers().await?;
         // TODO: connect to all of them at the same time?
-        for address in new_peers.into_iter() {
+        for address in new_peers.into_iter().map(|addr| addr.to_string()) {
             if !self.peers.contains_key(&address) {
                 eprintln!("Found new peer with address: {address}");
                 eprintln!("Attempting connection");
@@ -239,16 +245,16 @@ impl Client {
     }
 }
 
-struct TrackerParams {
+struct TrackerRequest {
     peer_id: String,
-    port: u32,
+    port: u16,
     uploaded: usize,
     downloaded: usize,
     left: usize,
-    compact: usize,
+    compact: u8,
 }
 
-impl IntoIterator for TrackerParams {
+impl IntoIterator for TrackerRequest {
     type Item = (&'static str, String);
     type IntoIter = std::vec::IntoIter<Self::Item>;
 
@@ -273,36 +279,6 @@ struct TrackerResponse {
     min_interval: Option<usize>,
     complete: Option<usize>,
     incomplete: Option<usize>,
-}
-
-#[derive(Debug)]
-pub struct AddressAndPort {
-    pub addr: Ipv4Addr,
-    pub port: u16,
-}
-
-impl TryFrom<&[u8]> for AddressAndPort {
-    type Error = anyhow::Error;
-    fn try_from(value: &[u8]) -> std::result::Result<Self, Self::Error> {
-        if value.len() != 6 {
-            return Err(anyhow::anyhow!("Expected 6 bytes, got {}", value.len()));
-        }
-        let port = u16::from_be_bytes([value[4], value[5]]);
-        let addr = Ipv4Addr::new(value[0], value[1], value[2], value[3]);
-        Ok(Self { addr, port })
-    }
-}
-
-impl Display for AddressAndPort {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}", self.addr, self.port)
-    }
-}
-
-impl From<AddressAndPort> for String {
-    fn from(value: AddressAndPort) -> Self {
-        format!("{value}")
-    }
 }
 
 #[derive(Debug, Deserialize)]

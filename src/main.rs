@@ -128,7 +128,7 @@ fn magnet_handshake(magnet_link: &str) -> Result<()> {
         if peer_list.is_empty() {
             bail!("No peers")
         }
-        let peer_id = client.handshake(&peer_list[0]).await?;
+        let peer_id = client.handshake(&peer_list[0].to_string()).await?;
         println!("Peer ID: {peer_id}");
         Ok(())
     })
