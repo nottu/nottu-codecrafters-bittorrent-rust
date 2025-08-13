@@ -335,7 +335,7 @@ impl HandshakeMessage {
         // 3. Read reserved bytes
         if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES_EXTENSION {
             log::warn!(
-                "Reserved bytes have non zero values {:?}",
+                "HandshakeMessage Reserved bytes have non zero values {:?}",
                 &bytes[cursor..cursor + 8]
             );
         }

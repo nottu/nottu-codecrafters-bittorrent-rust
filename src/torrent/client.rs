@@ -77,21 +77,37 @@ impl Client {
     }
 
     pub async fn find_peers(&mut self) -> Result<()> {
-        let new_peers = self.list_peers().await?;
-        // TODO: connect to all of them at the same time?
-        // Impl IntoIter for Peers?
-        for address in new_peers.0.into_iter().map(|addr| addr.to_string()) {
-            if !self.peers.contains_key(&address) {
-                log::debug!("Found new peer with address: {address}");
-                log::debug!("Attempting connection");
-                let connection = PeerConnection::try_connection(
-                    &address,
-                    &self.torrent.info_hash,
-                    self.id.as_bytes(),
-                )
-                .await?;
-                log::debug!("Connected to peer {address}, peer_id: {}", connection.id);
-                self.peers.insert(address, connection);
+        let mut connection_futures: FuturesUnordered<_> = self
+            .list_peers()
+            .await?
+            .0
+            .into_iter()
+            .map(|addr| addr.to_string())
+            .filter(|addr| !self.peers.contains_key(addr.as_str()))
+            .map(|addr| {
+                let connection_request = async || -> Result<(String, PeerConnection)> {
+                    log::debug!("Found new peer with address: {addr}");
+                    log::debug!("Attempting connection to {addr}");
+                    let connection = PeerConnection::try_connection(
+                        &addr,
+                        &self.torrent.info_hash,
+                        self.id.as_bytes(),
+                    )
+                    .await?;
+                    log::debug!("Connected to peer {addr}, peer_id: {}", connection.id);
+                    Ok((addr, connection))
+                };
+                connection_request()
+            })
+            .collect();
+        while let Some(result) = connection_futures.next().await {
+            match result {
+                Ok((addr, connection)) => {
+                    self.peers.insert(addr, connection);
+                }
+                Err(e) => {
+                    log::error!("Failed to connect to peer: {}", e);
+                }
             }
         }
         Ok(())
