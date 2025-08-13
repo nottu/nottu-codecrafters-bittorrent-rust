@@ -2,6 +2,70 @@ use anyhow::{Context, Result, bail};
 use bytes::BufMut;
 use smol::io::{AsyncReadExt, AsyncWriteExt};
 
+pub mod peers {
+    use std::net::{Ipv4Addr, SocketAddrV4};
+
+    use serde::{
+        Deserialize, Serialize,
+        de::{self, Visitor},
+    };
+
+    #[derive(Debug)]
+    pub struct Peers(pub Vec<SocketAddrV4>);
+    struct PeersVisitor;
+
+    impl<'de> Visitor<'de> for PeersVisitor {
+        type Value = Peers;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("6 bytes, the first 4 bytes are the peer's IP address and the last 2 bytes are a peer's port number.")
+        }
+
+        fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            if v.len() % 6 != 0 {
+                return Err(E::custom(format!("length is {}", v.len())));
+            }
+            Ok(Peers(
+                v.chunks_exact(6)
+                    .map(|address_port| {
+                        SocketAddrV4::new(
+                            Ipv4Addr::new(
+                                address_port[0],
+                                address_port[1],
+                                address_port[2],
+                                address_port[3],
+                            ),
+                            u16::from_be_bytes([address_port[4], address_port[5]]),
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Peers {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: de::Deserializer<'de>,
+        {
+            deserializer.deserialize_bytes(PeersVisitor)
+        }
+    }
+    impl Serialize for Peers {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            // let s = self.0.concat();
+            // serializer.serialize_bytes(&s)
+            todo!("Serialize not implemented")
+        }
+    }
+}
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub struct PeerConnection {

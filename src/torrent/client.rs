@@ -1,18 +1,14 @@
-use std::{
-    collections::HashMap,
-    io::Write,
-    net::{Ipv4Addr, SocketAddrV4},
-};
+use std::{collections::HashMap, io::Write};
 
 use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha1::Digest;
 use smol::stream::StreamExt;
 
 use crate::torrent::{
     PIECE_BLOCK_LEN,
-    peer::{BlockRequest, PeerConnection},
+    peer::{BlockRequest, PeerConnection, peers::Peers},
     torrent::Torrent,
 };
 
@@ -36,10 +32,11 @@ impl Client {
         }
     }
 
-    pub async fn list_peers(&self) -> Result<Vec<SocketAddrV4>> {
+    pub async fn list_peers(&self) -> Result<Peers> {
         eprint!("Finding Peers");
 
         let params = TrackerRequest {
+            info_hash: self.torrent.info_hash.clone(),
             peer_id: self.id.clone(),
             port: 6881,
             // TODO: properly set uploaded and downloaded
@@ -47,14 +44,11 @@ impl Client {
             downloaded: 0,
             left: self.torrent.file_size,
             compact: 1,
-        };
+        }
+        .as_query_string();
         let url: reqwest::Url = {
-            let mut url = reqwest::Url::parse_with_params(&self.torrent.tracker_url, params)?;
-            let mut query = url.query().unwrap().to_owned();
-            let info_hash: String =
-                url::form_urlencoded::byte_serialize(&self.torrent.info_hash).collect();
-            query.push_str(&format!("&info_hash={}", info_hash));
-            url.set_query(Some(&query));
+            let mut url = reqwest::Url::parse(&self.torrent.tracker_url)?;
+            url.set_query(Some(&params));
             url
         };
         eprintln!("Tracker URL: {url}");
@@ -79,28 +73,14 @@ impl Client {
             ));
         }
         let tracker_response: TrackerResponse = serde_bencode::from_bytes(&tracker_response)?;
-
-        Ok(tracker_response
-            .peers
-            .chunks(6)
-            .map(|address_port| {
-                SocketAddrV4::new(
-                    Ipv4Addr::new(
-                        address_port[0],
-                        address_port[1],
-                        address_port[2],
-                        address_port[3],
-                    ),
-                    u16::from_be_bytes([address_port[4], address_port[5]]),
-                )
-            })
-            .collect())
+        Ok(tracker_response.peers)
     }
 
     pub async fn find_peers(&mut self) -> Result<()> {
         let new_peers = self.list_peers().await?;
         // TODO: connect to all of them at the same time?
-        for address in new_peers.into_iter().map(|addr| addr.to_string()) {
+        // Impl IntoIter for Peers?
+        for address in new_peers.0.into_iter().map(|addr| addr.to_string()) {
             if !self.peers.contains_key(&address) {
                 eprintln!("Found new peer with address: {address}");
                 eprintln!("Attempting connection");
@@ -246,12 +226,28 @@ impl Client {
 }
 
 struct TrackerRequest {
+    info_hash: [u8; 20],
     peer_id: String,
     port: u16,
     uploaded: usize,
     downloaded: usize,
     left: usize,
     compact: u8,
+}
+
+impl TrackerRequest {
+    fn as_query_string(self) -> String {
+        format!(
+            "info_hash={}&peer_id={}&port={}&uploaded={}&downloaded={}&left={}&compact={}",
+            url::form_urlencoded::byte_serialize(&self.info_hash).collect::<String>(),
+            self.peer_id,
+            self.port,
+            self.uploaded,
+            self.downloaded,
+            self.left,
+            self.compact
+        )
+    }
 }
 
 impl IntoIterator for TrackerRequest {
@@ -271,11 +267,10 @@ impl IntoIterator for TrackerRequest {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct TrackerResponse {
     interval: Option<usize>,
-    #[serde(with = "serde_bytes")]
-    peers: Vec<u8>,
+    peers: Peers,
     min_interval: Option<usize>,
     complete: Option<usize>,
     incomplete: Option<usize>,

@@ -74,7 +74,7 @@ fn peers(file_path: &str) -> Result<()> {
     smol::block_on(async {
         let torrent = Torrent::try_new_from_file(file_path)?;
         let client = torrent::Client::new(torrent);
-        for peer in client.list_peers().await? {
+        for peer in client.list_peers().await?.0 {
             println!("{peer}");
         }
         Ok(())
@@ -125,10 +125,10 @@ fn magnet_handshake(magnet_link: &str) -> Result<()> {
     smol::block_on(async {
         let client = torrent::Client::new(torrent);
         let peer_list = client.list_peers().await?;
-        if peer_list.is_empty() {
+        if peer_list.0.is_empty() {
             bail!("No peers")
         }
-        let peer_id = client.handshake(&peer_list[0].to_string()).await?;
+        let peer_id = client.handshake(&peer_list.0[0].to_string()).await?;
         println!("Peer ID: {peer_id}");
         Ok(())
     })
