@@ -28,6 +28,7 @@ pub mod peers {
             if v.len() % 6 != 0 {
                 return Err(E::custom(format!("length is {}", v.len())));
             }
+            // TODO: use array_chunks when stable; then pattern-match in closure args
             Ok(Peers(
                 v.chunks_exact(6)
                     .map(|address_port| {
@@ -59,9 +60,12 @@ pub mod peers {
         where
             S: serde::Serializer,
         {
-            // let s = self.0.concat();
-            // serializer.serialize_bytes(&s)
-            todo!("Serialize not implemented")
+            let mut single_silce = Vec::with_capacity(6 * self.0.len());
+            for addr in &self.0 {
+                single_silce.extend(addr.ip().octets());
+                single_silce.extend(addr.port().to_be_bytes());
+            }
+            serializer.serialize_bytes(&single_silce)
         }
     }
 }

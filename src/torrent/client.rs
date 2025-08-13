@@ -250,24 +250,8 @@ impl TrackerRequest {
     }
 }
 
-impl IntoIterator for TrackerRequest {
-    type Item = (&'static str, String);
-    type IntoIter = std::vec::IntoIter<Self::Item>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        let params = vec![
-            ("peer_id", self.peer_id),
-            ("port", self.port.to_string()),
-            ("uploaded", self.uploaded.to_string()),
-            ("downloaded", self.downloaded.to_string()),
-            ("left", self.left.to_string()),
-            ("compact", self.compact.to_string()),
-        ];
-        params.into_iter()
-    }
-}
-
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct TrackerResponse {
     interval: Option<usize>,
     peers: Peers,

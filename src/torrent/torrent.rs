@@ -30,7 +30,9 @@ impl Info {
         hasher.update(bencoded_info);
 
         let hash = hasher.finalize();
-        Ok(hash.try_into()?)
+        let hash_ref: &[u8; 20] = hash.as_ref();
+
+        Ok(hash_ref.clone())
     }
 }
 
