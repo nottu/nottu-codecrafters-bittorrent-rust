@@ -74,7 +74,7 @@ pub mod peers {
 
 #[derive(Debug)]
 #[allow(dead_code)]
-pub struct PeerConnection {
+pub struct Connection {
     pub id: String,
     connection: smol::net::TcpStream,
     chocked: bool,
@@ -82,18 +82,21 @@ pub struct PeerConnection {
     pieces: Vec<u8>,
 }
 
-impl PeerConnection {
-    pub async fn try_connection(peer: &str, info_hash: &[u8], client_id: &[u8]) -> Result<Self> {
+impl Connection {
+    pub async fn try_connection(
+        peer: &str,
+        info_hash: &[u8; 20],
+        client_id: &[u8; 20],
+    ) -> Result<Self> {
         let mut connection = smol::net::TcpStream::connect(peer).await?;
-        let handshake_msg =
-            HandshakeMessage::new(info_hash.to_vec(), client_id.to_vec()).to_bytes();
+        let handshake_msg = HandshakeMessage::new(info_hash.clone(), client_id.clone()).to_bytes();
         connection.write_all(&handshake_msg).await?;
 
         let mut buf = [0; HandshakeMessage::HANDSHAKE_TOTAL_LEN];
         connection.read(&mut buf).await?;
 
         let response = HandshakeMessage::try_from_bytes(&buf)?;
-        if response.hash != info_hash {
+        if &response.hash != info_hash {
             return Err(anyhow::anyhow!("Info hash from handshake does not match"));
         }
         let s = Self {
@@ -108,7 +111,7 @@ impl PeerConnection {
 
     async fn get_available_pieces(&mut self) -> Result<()> {
         let message = self.read_message().await?;
-        let PeerMessage::Bitfield(bitfiled) = message else {
+        let Message::Bitfield(bitfiled) = message else {
             // change something else to message type
             return Err(anyhow::anyhow!(
                 "Expected Bitfield message, got something else"
@@ -118,33 +121,43 @@ impl PeerConnection {
         Ok(())
     }
 
-    async fn write_message(&mut self, message: PeerMessage) -> Result<()> {
+    async fn write_message(&mut self, message: Message) -> Result<()> {
         let bytes = message.into_bytes();
         self.connection.write_all(&bytes).await?;
         Ok(())
     }
 
-    async fn read_message(&mut self) -> Result<PeerMessage> {
-        // read message header (size, and type)
-        let mut buf = [0; 5];
+    async fn read_message(&mut self) -> Result<Message> {
+        log::info!("[{}]: Reading Message", self.id);
+        let mut buf = [0; 4];
         self.connection.read_exact(&mut buf).await?;
+        // .context("reading message size")?;
         let message_len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
-        let message_type = buf[4];
+        log::info!("[{}]: message_len {message_len}", self.id);
 
-        log::debug!("message_len: {message_len}, message_type: {message_type}");
+        if message_len == 0 {
+            bail!("No message received")
+        }
+
+        let mut buf = [0; 1];
+        self.connection
+            .read_exact(&mut buf)
+            .await
+            .context("reading message type")?;
+        let message_type = buf[0];
+
+        log::info!("[{}]: message_type: {message_type}", self.id);
         // aleready read 5 bytes, payload size is remaning bytes.
         let payload_size = (message_len.saturating_sub(1)) as usize;
         let mut payload_buf = vec![0; payload_size];
         self.connection.read_exact(&mut payload_buf).await?;
 
         match message_type {
-            0 => Ok(PeerMessage::Choke),
-            1 => Ok(PeerMessage::Unchoke),
-            2 => Ok(PeerMessage::Interested),
-            5 => Ok(PeerMessage::Bitfield(payload_buf)),
-            6 => Ok(PeerMessage::Request(PieceRequest::from_bytes(
-                &payload_buf,
-            )?)),
+            0 => Ok(Message::Choke),
+            1 => Ok(Message::Unchoke),
+            2 => Ok(Message::Interested),
+            5 => Ok(Message::Bitfield(payload_buf)),
+            6 => Ok(Message::Request(PieceRequest::from_bytes(&payload_buf)?)),
             7 => {
                 if payload_size < 9 {
                     return Err(anyhow::anyhow!("Not enough bytes in Piece"));
@@ -153,7 +166,7 @@ impl PeerConnection {
                 let offset = i32::from_be_bytes(payload_buf[4..8].try_into()?);
 
                 let data = payload_buf[8..].to_vec();
-                Ok(PeerMessage::Piece(Piece {
+                Ok(Message::Piece(Piece {
                     index: index as usize,
                     offset: offset as usize,
                     data,
@@ -185,7 +198,7 @@ impl PeerConnection {
         if self.pieces.is_empty() {
             self.get_available_pieces().await?;
         }
-        if !self.has_piece(block_request.index) {
+        if !self.has_piece(block_request.index as usize) {
             bail!(
                 "Peer {} doesn't have piece {}",
                 self.id,
@@ -197,7 +210,7 @@ impl PeerConnection {
             log::debug!("[{}]: Sending interested message.", self.id);
 
             // Send Interested message
-            if let Err(internal) = self.write_message(PeerMessage::Interested).await {
+            if let Err(internal) = self.write_message(Message::Interested).await {
                 bail!(format!("Failed to send interested message with {internal}"))
             }
 
@@ -207,7 +220,7 @@ impl PeerConnection {
             let response = self.read_message().await?;
 
             match response {
-                PeerMessage::Unchoke => {
+                Message::Unchoke => {
                     self.chocked = false;
                     self.interested = true;
                 }
@@ -224,22 +237,20 @@ impl PeerConnection {
         log::info!("[{}]: Requesting {block_request:?}", &self.id);
         // BlockRequest is a Copy type, so passing it here creates a copy.
         // The original `block_request` remains available for error returns.
-        self.write_message(PeerMessage::Request(block_request))
+        self.write_message(Message::Request(block_request))
             .await
             .context("Failed to send request")?;
 
-        let response = self
-            .read_message()
-            .await
-            .context("Failed to read response ")?;
+        let response = self.read_message().await?;
+        // .context(format!("Failed to read response {}", self.id))?;
 
         // check it's the same piece we requested.
         match response {
-            PeerMessage::Piece(piece_data) => {
+            Message::Piece(piece_data) => {
                 log::info!("[{}]: Recieved {piece_data}", self.id);
                 Ok((self, piece_data))
             }
-            PeerMessage::Choke => {
+            Message::Choke => {
                 self.chocked = true;
                 bail!("Got choked after request")
             }
@@ -250,8 +261,8 @@ impl PeerConnection {
 
 #[derive(Debug)]
 struct HandshakeMessage {
-    hash: Vec<u8>,
-    peer_id: Vec<u8>,
+    hash: [u8; 20],
+    peer_id: [u8; 20],
 }
 
 impl HandshakeMessage {
@@ -259,35 +270,26 @@ impl HandshakeMessage {
     const PSTR_LEN: u8 = 19;
     const PSTR: &'static [u8] = b"BitTorrent protocol";
     pub const HANDSHAKE_TOTAL_LEN: usize = 1 + Self::PSTR_LEN as usize + 8 + 20 + 20; // 68 bytes
-    const RESERVED_BYTES_EXTENSION: [u8; 8] = [0, 0, 0, 0, 0, 16, 0, 0];
+    const EXTENSION_BYTES: [u8; 8] = [0, 0, 0, 0, 0, 16, 0, 0];
 
     /// Creates a new HandshakeMessage.
-    /// The `hash` and `peer_id` should each be 20 bytes long.
-    pub fn new(hash: Vec<u8>, peer_id: Vec<u8>) -> Self {
-        assert_eq!(20, hash.len());
-        assert_eq!(20, peer_id.len());
+    pub fn new(hash: [u8; 20], peer_id: [u8; 20]) -> Self {
         Self { hash, peer_id }
     }
 
     /// Converts the HandshakeMessage into a byte vector suitable for sending over the network.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(Self::HANDSHAKE_TOTAL_LEN);
-
-        // pstrlen (length of protocol string)
-        buf.push(Self::PSTR_LEN);
-
-        // pstr (protocol string: "BitTorrent protocol")
-        buf.extend_from_slice(Self::PSTR);
-
-        // reserved bytes
-        buf.extend_from_slice(&Self::RESERVED_BYTES_EXTENSION);
-
-        // info_hash (20-byte SHA1 hash of the torrent's info dictionary)
-        buf.extend_from_slice(&self.hash);
-
-        // peer_id (20-byte ID of the client)
-        buf.extend_from_slice(&self.peer_id);
-
+    pub fn to_bytes(&self) -> [u8; Self::HANDSHAKE_TOTAL_LEN] {
+        let mut buf = [0; Self::HANDSHAKE_TOTAL_LEN];
+        let mut cursor = 0;
+        buf[cursor] = Self::PSTR_LEN;
+        cursor += 1;
+        buf[cursor..cursor + Self::PSTR_LEN as usize].copy_from_slice(Self::PSTR);
+        cursor += Self::PSTR_LEN as usize;
+        buf[cursor..cursor + 8].copy_from_slice(&Self::EXTENSION_BYTES);
+        cursor += 8;
+        buf[cursor..cursor + 20].copy_from_slice(&self.hash);
+        cursor += 20;
+        buf[cursor..cursor + 20].copy_from_slice(&self.peer_id);
         buf
     }
 
@@ -333,7 +335,7 @@ impl HandshakeMessage {
         }
 
         // 3. Read reserved bytes
-        if &bytes[cursor..cursor + 8] != Self::RESERVED_BYTES_EXTENSION {
+        if &bytes[cursor..cursor + 8] != Self::EXTENSION_BYTES {
             log::warn!(
                 "HandshakeMessage Reserved bytes have non zero values {:?}",
                 &bytes[cursor..cursor + 8]
@@ -342,27 +344,28 @@ impl HandshakeMessage {
         cursor += 8;
 
         // 4. Read info_hash
-        let hash = bytes[cursor..cursor + 20].to_vec();
+        let hash: [u8; 20] = bytes[cursor..cursor + 20].try_into()?;
         cursor += 20;
 
         // 5. Read peer_id
-        let peer_id = bytes[cursor..cursor + 20].to_vec();
+        let peer_id: [u8; 20] = bytes[cursor..cursor + 20].try_into()?;
 
         Ok(Self { hash, peer_id })
     }
 }
 
 #[derive(Debug)]
-enum PeerMessage {
-    Choke,                 // 0
-    Unchoke,               // 1
-    Interested,            // 2
-    Bitfield(Vec<u8>),     // 5
-    Request(PieceRequest), // 6
-    Piece(Piece),          // 7
+#[repr(u8)]
+enum Message {
+    Choke = 0,
+    Unchoke = 1,
+    Interested = 2,
+    Bitfield(Vec<u8>) = 5,
+    Request(PieceRequest) = 6,
+    Piece(Piece) = 7,
 }
 
-impl PeerMessage {
+impl Message {
     const CHOKE_MESSAGE: [u8; 5] = [0, 0, 0, 1, 0];
     const UNCHOKE_MESSAGE: [u8; 5] = [0, 0, 0, 1, 1];
     const INTERESTED_MESSAGE: [u8; 5] = [0, 0, 0, 1, 2];
@@ -383,9 +386,7 @@ impl PeerMessage {
                 let message_len: u32 = 1 + 4 + 4 + 4; // 1 (message ID) + 4 (index) + 4 (begin) + 4 (length) = 13
                 output.put_slice(&message_len.to_be_bytes());
                 output.push(6); // Message ID for Request
-                output.put_slice(&(request.index as u32).to_be_bytes());
-                output.put_slice(&(request.offset as u32).to_be_bytes());
-                output.put_slice(&(request.length as u32).to_be_bytes());
+                output.put_slice(&request.as_bytes());
                 output
             }
             Self::Piece(piece) => {
@@ -402,11 +403,12 @@ impl PeerMessage {
     }
 }
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct PieceRequest {
-    pub index: usize,
-    pub offset: usize,
-    pub length: usize,
+    pub index: u32,
+    pub offset: u32,
+    pub length: u32,
 }
 
 impl PieceRequest {
@@ -425,15 +427,22 @@ impl PieceRequest {
         let begin_bytes: [u8; 4] = bytes[4..8].try_into()?;
         let length_bytes: [u8; 4] = bytes[8..12].try_into()?;
 
-        let index = u32::from_be_bytes(index_bytes) as usize;
-        let begin = u32::from_be_bytes(begin_bytes) as usize;
-        let length = u32::from_be_bytes(length_bytes) as usize;
+        let index = u32::from_be_bytes(index_bytes);
+        let begin = u32::from_be_bytes(begin_bytes);
+        let length = u32::from_be_bytes(length_bytes);
 
         Ok(Self {
             index,
             offset: begin,
             length,
         })
+    }
+    pub fn as_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        let mut buf = [0; Self::BYTE_SIZE];
+        buf[0..4].copy_from_slice(&self.index.to_be_bytes());
+        buf[4..8].copy_from_slice(&self.offset.to_be_bytes());
+        buf[8..12].copy_from_slice(&self.length.to_be_bytes());
+        buf
     }
 }
 

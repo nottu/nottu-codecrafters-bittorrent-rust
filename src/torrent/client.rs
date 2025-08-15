@@ -2,31 +2,28 @@ use std::{collections::HashMap, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
 use futures::stream::FuturesUnordered;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha1::Digest;
 use smol::stream::StreamExt;
 
 use crate::torrent::{
     PIECE_BLOCK_LEN,
-    peer::{PeerConnection, PieceRequest, peers::Peers},
+    peer::{self, PieceRequest, peers::Peers},
     torrent::Torrent,
 };
 
 pub struct Client {
-    id: String,
-    client: reqwest::Client,
+    id: [u8; 20],
     torrent: Torrent,
-    peers: HashMap<String, PeerConnection>,
+    peers: HashMap<String, peer::Connection>,
 }
 
 impl Client {
     pub fn new(torrent: Torrent) -> Self {
-        let id = "some_random_peer_id2".to_string();
-        let client = reqwest::Client::new();
+        let id: [u8; 20] = *b"some_random_peer_id2";
 
         Self {
             id,
-            client,
             torrent,
             peers: HashMap::new(),
         }
@@ -35,35 +32,35 @@ impl Client {
     pub async fn list_peers(&self) -> Result<Peers> {
         log::debug!("Finding Peers");
 
-        let params = TrackerRequest {
-            info_hash: self.torrent.info_hash.clone(),
-            peer_id: self.id.clone(),
+        let tracker_request = TrackerRequest {
+            peer_id: String::from_utf8(self.id.to_vec()).expect("Valid utf-8 client id"),
             port: 6881,
             // TODO: properly set uploaded and downloaded
             uploaded: 0,
             downloaded: 0,
             left: self.torrent.file_size,
             compact: 1,
-        }
-        .as_query_string();
+        };
         let url: reqwest::Url = {
-            let mut url = reqwest::Url::parse(&self.torrent.tracker_url)?;
-            url.set_query(Some(&params));
+            let mut url = reqwest::Url::from(self.torrent.tracker_url.clone());
+            let mut url_params = serde_urlencoded::to_string(tracker_request)
+                .context("url encode tracker_request")?;
+            url_params.push_str(&format!(
+                "&info_hash={}",
+                urlencoding::encode_binary(&self.torrent.info_hash)
+            ));
+            url.set_query(Some(&url_params));
             url
         };
         log::debug!("Tracker URL: {url}");
-        let request = self.client.get(url);
 
         let tracker_response = async_compat::Compat::new(async move {
-            let response = request.send().await.context("failed to request trackers")?;
+            let response = reqwest::get(url).await.context("Get Tracker")?;
 
-            response
-                .bytes()
-                .await
-                .context("failed to read response body as text")
+            response.bytes().await.context("Fetch Tracker response")
         })
         .await
-        .context("get_trackers failed")?;
+        .context("Fetch Tracker")?;
 
         // check if its a failure
         if let Ok(failure) = serde_bencode::from_bytes::<TrackerFailure>(&tracker_response) {
@@ -72,7 +69,8 @@ impl Client {
                 failure.failure_reason
             ));
         }
-        let tracker_response: TrackerResponse = serde_bencode::from_bytes(&tracker_response)?;
+        let tracker_response: TrackerResponse =
+            serde_bencode::from_bytes(&tracker_response).context("Decode tracker_response")?;
         Ok(tracker_response.peers)
     }
 
@@ -85,15 +83,12 @@ impl Client {
             .map(|addr| addr.to_string())
             .filter(|addr| !self.peers.contains_key(addr.as_str()))
             .map(|addr| {
-                let connection_request = async || -> Result<(String, PeerConnection)> {
+                let connection_request = async || -> Result<(String, peer::Connection)> {
                     log::debug!("Found new peer with address: {addr}");
                     log::debug!("Attempting connection to {addr}");
-                    let connection = PeerConnection::try_connection(
-                        &addr,
-                        &self.torrent.info_hash,
-                        self.id.as_bytes(),
-                    )
-                    .await?;
+                    let connection =
+                        peer::Connection::try_connection(&addr, &self.torrent.info_hash, &self.id)
+                            .await?;
                     log::debug!("Connected to peer {addr}, peer_id: {}", connection.id);
                     Ok((addr, connection))
                 };
@@ -115,8 +110,7 @@ impl Client {
 
     pub async fn handshake(&self, peer: &str) -> Result<String> {
         let info_hash = self.torrent.info_hash;
-        let peer_connection =
-            PeerConnection::try_connection(peer, &info_hash, self.id.as_bytes()).await?;
+        let peer_connection = peer::Connection::try_connection(peer, &info_hash, &self.id).await?;
         Ok(peer_connection.id)
     }
 
@@ -161,7 +155,7 @@ impl Client {
         log::debug!(
             "Downloading piece: {} with hash {} and len {piece_len}",
             piece_idx + 1,
-            self.torrent.piece_hashes()[piece_idx]
+            hex::encode(self.torrent.piece_hashes[piece_idx])
         );
 
         let mut current_offset = 0;
@@ -173,11 +167,11 @@ impl Client {
             } else {
                 let block_len = PIECE_BLOCK_LEN.min(bytes_remaining);
                 let request = PieceRequest {
-                    index: piece_idx,
+                    index: piece_idx as u32,
                     offset: current_offset,
-                    length: block_len,
+                    length: block_len as u32,
                 };
-                current_offset += block_len;
+                current_offset += block_len as u32;
                 bytes_remaining -= block_len;
                 Some(request)
             }
@@ -240,29 +234,14 @@ impl Client {
     }
 }
 
+#[derive(Debug, Serialize)]
 struct TrackerRequest {
-    info_hash: [u8; 20],
     peer_id: String,
     port: u16,
     uploaded: usize,
     downloaded: usize,
     left: usize,
     compact: u8,
-}
-
-impl TrackerRequest {
-    fn as_query_string(self) -> String {
-        format!(
-            "info_hash={}&peer_id={}&port={}&uploaded={}&downloaded={}&left={}&compact={}",
-            url::form_urlencoded::byte_serialize(&self.info_hash).collect::<String>(),
-            self.peer_id,
-            self.port,
-            self.uploaded,
-            self.downloaded,
-            self.left,
-            self.compact
-        )
-    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -79,7 +79,7 @@ impl TryFrom<Magnet> for Torrent {
     fn try_from(magnet: Magnet) -> Result<Self> {
         let info_hash = hex::decode(magnet.info_hash)?;
         Ok(Self {
-            tracker_url: magnet.tracker_url,
+            tracker_url: reqwest::Url::parse(&magnet.tracker_url)?,
             _created_by: None,
             info_hash: info_hash.as_slice().try_into()?,
             file_size: 1,

@@ -38,7 +38,7 @@ impl Info {
 
 #[derive(Debug)]
 pub struct Torrent {
-    pub tracker_url: String,
+    pub tracker_url: reqwest::Url,
     pub _created_by: Option<String>,
     pub info_hash: [u8; 20],
     //in multi file torrent this is dictionary files
@@ -67,7 +67,7 @@ impl Torrent {
             .collect::<Result<Vec<[u8; 20]>>>()?;
 
         Ok(Self {
-            tracker_url: torrent.announce,
+            tracker_url: reqwest::Url::parse(&torrent.announce)?,
             _created_by: torrent.created_by,
             info_hash: torrent.info.hash()?,
             file_size: torrent.info.length,
@@ -80,16 +80,14 @@ impl Torrent {
             "Tracker URL: {}\nLength: {}\nInfo Hash: {}\nPiece Length: {},\nPiece Hashes:\n{}",
             self.tracker_url,
             self.file_size,
-            self.info_hash(),
+            hex::encode(self.info_hash),
             self.piece_len,
-            self.piece_hashes().join("\n")
+            self.piece_hashes
+                .iter()
+                .map(hex::encode)
+                .collect::<Vec<_>>()
+                .join("\n")
         )
-    }
-    pub fn info_hash(&self) -> String {
-        hex::encode(self.info_hash)
-    }
-    pub fn piece_hashes(&self) -> Vec<String> {
-        self.piece_hashes.iter().map(hex::encode).collect()
     }
     pub fn num_pieces(&self) -> usize {
         self.piece_hashes.len()
